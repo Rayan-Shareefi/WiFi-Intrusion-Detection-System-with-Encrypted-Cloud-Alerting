@@ -5,6 +5,8 @@ The project overview is in the [root README](../README.md). These are the detail
 | Guide | What it covers |
 |---|---|
 | [SETUP.md](SETUP.md) | The full build, milestone by milestone (M0 to M9) |
+| [ALERTS.md](ALERTS.md) | Every email and alert: what it means, whether it is bad, what to do |
+| [UPDATE.md](UPDATE.md) | From the first version to 2.0, step by step |
 | [COST-SAFETY.md](COST-SAFETY.md) | Keeping the project at $0: free-tier limits, budgets, billing alarms |
 | [ZERO-COST-FOREVER.md](ZERO-COST-FOREVER.md) | Running for years at $0 with the HTTPS Function-URL path (no IoT Core) |
 | [HARDENING.md](HARDENING.md) | The security-review fixes and the sensor-offline alarm |

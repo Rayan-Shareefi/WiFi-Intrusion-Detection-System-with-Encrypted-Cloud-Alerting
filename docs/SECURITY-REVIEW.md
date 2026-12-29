@@ -9,19 +9,54 @@ Rule wiring, and secrets handling.
 mutual TLS, least-privilege IAM, no secrets in source control, and a cost-safe serverless
 architecture. The findings below are hardening opportunities and reliability gaps, not critical holes.
 
+> The review was written for the first version. What version 2.0 changed is in the next section; the
+> findings below keep their original text.
+
+---
+
+## Version 2.0 (December 2026)
+
+**Findings that are solved**
+
+| # | Now |
+|---|-----|
+| F1 | The length guard is the first thing the listening function does. |
+| F3 | Not needed on the HTTPS path: when the Lambda fails it answers with an error, and the sensor sends the message again. |
+| F5 | An alert waits in memory that survives a restart (up to six of them) and is sent when the connection is back. A power cut still loses it. |
+| F6 | A report every 5 minutes, an alarm after 30 minutes of silence, and afterwards an email with the reason. A watchdog restarts the board when the program hangs. |
+| F7 | Every kind of alert and every address has its own limit: the same thing is mailed once per 24 hours. |
+| F8 | The Lambda removes control characters, cuts every text to a fixed length and keeps every number in a range. Broken messages are tested. |
+
+**Still open:** F2 (flash encryption), F9, F10. F11 is smaller: the first day ends with an email that lists
+every device the sensor accepted, and an access point that is new but knows your password is reported.
+
+**What is new, and what was done about it**
+
+| New | Risk | Answer |
+|---|---|---|
+| The sensor is a member of the network all day and reads DHCP, NetBIOS, mDNS and UPnP answers | A device in the network can send broken packets | Every read checks the length first and every text is copied into a fixed size. The tests feed it random and cut-off packets. |
+| Devices choose the names that appear in emails and in the app | A name that contains HTML or line breaks | Cleaned in the Lambda, shown as plain text in the app, and a content security policy lets the browser run only the page's own script. |
+| A phone that changed its private address is recognised by its name | A stranger who already has the WiFi password names their phone exactly like yours | They get no email if they join while your phone is away; the app still shows the second address under your phone. Computers are never recognised by name. With "Private Wi-Fi Address: Fixed" (iPhone) or "Use device MAC" (Android) on your own phones, a second address is always a stranger. |
+| The dashboard can write | A stolen token could change names or clear the lists | Its role may write only the entries `DEV` and `MUTE`, never alerts. "Clear all" for alerts only hides them, so the records stay in the table for 90 days. Changes need the token in a header, which another website cannot send. |
+| The dashboard shows at which hours of the last 7 days each device was connected | Whoever has the token can see when people are at home | It is only shown with the token, and only the last 7 days are kept. Share the token with nobody who should not know that. |
+| The Lambda asks `api.macvendors.com` who made a device | The service learns that somebody asked about a maker | Only the maker's half of the address is sent, normally once per device. `MAKER_LOOKUP` = `off` switches it off. |
+| An attacker chooses the address of a fake access point | It could take an address that the system uses for a note of its own, and be taken for one of yours | Only a note that contains an address counts as "This is mine". The tests try it. |
+| A flood of "disconnect" messages that is about as strong as the router's own signal counts as the router itself and is not mailed | An attacker whose signal reaches the sensor about as strong causes no email either | On purpose: routers send such bursts themselves, and nobody reads alerts that are mostly false. The app lists it and says how it was judged. One to five metres between sensor and router make a match unlikely. |
+| The system never blocks anybody | An unwanted device stays connected until you act | On purpose: a wrong guess must not take the WiFi away from anybody. The email says what to do in the router. |
+
 ---
 
 ## ✅ Strengths (already done well — keep these, and talk about them in interviews)
 - **Mutual TLS with server-cert validation** (`setCACert` + client cert/key) — both ends authenticated.
 - **Least-privilege IoT policy** — device can only `Connect` as `WIDS_ESP32` and `Publish` to
   `wids/alerts`; no subscribe, no wildcard.
-- **Least-privilege Lambda role** — a single inline `sns:Publish` to one topic.
+- **Least-privilege Lambda role** — one topic, one table, one metric namespace.
 - **No secrets in git** — `secrets.h`, `*.pem`, `*.key` are `.gitignore`d; the private key never
   leaves the device.
 - **Cost-safe & attack-surface-small** — non-VPC (no NAT), one region, Budgets + billing alarm, root
   MFA + a separate IAM admin, short log retention.
-- **Robust device logic** — NTP-before-TLS, tiny ISR-style sniffer callback, reconnect timeouts,
-  alert cooldown, and NVS-persisted baseline.
+- **Robust device logic** — tiny ISR-style sniffer callback, reconnect timeouts, watchdog, alert limits,
+  and access points remembered in flash.
 
 ---
 
@@ -41,7 +76,7 @@ architecture. The findings below are hardening opportunities and reliability gap
 | F10 | **Info** | Account | **CloudTrail not enabled.** Management-event logging is free and adds account-level auditing. | Enable a CloudTrail trail (management events) — cheap security-portfolio win. |
 | F11 | **Info** | Design | **Trust-on-first-use baselines** (evil-twin at boot, device learning window): an attacker present at baseline time is trusted. | Documented limitation; optionally seed baselines from a known-good list. |
 
-### F1 — the one code fix I'd apply first
+### F1 — the one code fix I'd apply first *(done; the function is called `onFrame` now)*
 Add this guard as the first lines of `snifferCallback` (`firmware/WIDS_ESP32/WIDS_ESP32.ino`):
 ```cpp
 void IRAM_ATTR snifferCallback(void *buf, wifi_promiscuous_pkt_type_t type) {
@@ -75,11 +110,8 @@ void IRAM_ATTR snifferCallback(void *buf, wifi_promiscuous_pkt_type_t type) {
 
 ## Feature roadmap (what to build next)
 
-**Near-term (fits the current architecture):**
-- **Heartbeat + offline alarm** (also fixes F6) — proves the sensor is alive.
-- **Alert history dashboard** — write alerts to **DynamoDB** (free tier) via the Lambda, and view them
-  in a **CloudWatch dashboard** or a tiny static page. Turns point alerts into trends.
-- **Severity levels** in the alert + email subject (e.g., info/warning/critical).
+**Done since this review:** heartbeat + offline alarm, alert history dashboard, and a "what does it mean, is
+it bad, what to do" in every alert.
 
 **Medium:**
 - **More detections:** beacon floods, WPS-attack attempts, karma/probe-request logging, PMF-bypass

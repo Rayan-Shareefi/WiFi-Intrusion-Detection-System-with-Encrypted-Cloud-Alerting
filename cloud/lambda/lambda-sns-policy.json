@@ -11,12 +11,22 @@
       "Sid": "PutHeartbeatMetric",
       "Effect": "Allow",
       "Action": "cloudwatch:PutMetricData",
-      "Resource": "*"
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "cloudwatch:namespace": "WIDS"
+        }
+      }
     },
     {
-      "Sid": "WriteAlertHistory",
+      "Sid": "KeepRecords",
       "Effect": "Allow",
-      "Action": "dynamodb:PutItem",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:Query",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem"
+      ],
       "Resource": "arn:aws:dynamodb:eu-central-1:ACCOUNT_ID:table/WidsAlerts"
     }
   ]

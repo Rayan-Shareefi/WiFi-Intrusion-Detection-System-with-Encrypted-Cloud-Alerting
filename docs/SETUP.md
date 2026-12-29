@@ -101,8 +101,11 @@ Not required — the `t` trigger already proves the pipeline. We can revisit if 
 - **Management frames** (deauth/disassoc) are always **unencrypted**, so we can read them on a WPA2
   network with no password — that's the trick that makes this possible.
 - **Deauth** frame = first byte `0xC0`; **disassoc** = `0xA0`.
-- We count them per 5 s window; if the count *for your BSSID* crosses `DEAUTH_THRESHOLD` and we're
-  past `COOLDOWN_MS`, it flags an attack. Those `#define`s at the top are yours to tune.
+- We count them per 5 s window; if the count crosses `DEAUTH_THRESHOLD` and we're past `COOLDOWN_MS`,
+  it flags an attack. Those `#define`s at the top are yours to tune.
+- This practice sketch also counts "everybody, disconnect" messages of *other* networks, so it can raise
+  a false alarm where many networks are close together. The real sensor (M4) only counts messages in the
+  name of your own router, leaves out repeats, and needs more of them.
 
 ---
 
@@ -127,7 +130,8 @@ Sketch: [`firmware/WIDS_ESP32/WIDS_ESP32.ino`](../firmware/WIDS_ESP32/WIDS_ESP32
 
 1. **Install two libraries** — Arduino IDE → **Sketch → Include Library → Manage Libraries**:
    **PubSubClient** (Nick O'Leary) and **ArduinoJson** (Benoit Blanchon, v7).
-   (`WiFiClientSecure` is already part of the ESP32 core.)
+   (`WiFiClientSecure` is already part of the ESP32 core.) The sketch has four files, and the IDE opens
+   them together: `WIDS_ESP32.ino`, `wids_core.h`, `lan_scan.h` and `health.h`.
 2. **Create `secrets.h`** — in `firmware/WIDS_ESP32/`, copy `secrets.example.h` and rename the copy to
    **`secrets.h`**, then fill it:
    - `WIFI_SSID` / `WIFI_PASSWORD` — your home WiFi.
@@ -137,55 +141,70 @@ Sketch: [`firmware/WIDS_ESP32/WIDS_ESP32.ino`](../firmware/WIDS_ESP32/WIDS_ESP32
      `AmazonRootCA1.pem`→`AWS_CERT_CA`, `…certificate.pem.crt`→`AWS_CERT_CRT`,
      `…private.pem.key`→`AWS_CERT_PRIVATE`.
    - `secrets.h` is gitignored, so it never gets committed.
-3. **Upload** `WIDS_ESP32.ino` (Board = ESP32 Dev Module, Port = COM3).
-4. **Serial Monitor (115200)** should show: `WiFi: connected` → `NTP: UTC time` → `AWS: connected!` →
-   `PUBLISH OK`.
-5. **Watch the AWS MQTT test client** (subscribed to `wids/alerts`) — the JSON appears live. Type
-   **`t`** in Serial Monitor to send more.
+3. **Choose the MQTT path** — in `WIDS_ESP32.ino`, put `//` in front of `#define USE_HTTPS_INGEST`.
+   (The sketch uses HTTPS by default, because that path is free forever. You switch back at the end, see
+   [ZERO-COST-FOREVER.md](ZERO-COST-FOREVER.md).)
+4. **Set your country** — `COUNTRY` and `COUNTRY_CHANNELS` near the top. Without this the chip assumes
+   channels 1 to 11, and a router on channel 12 or 13 is hard to reach.
+5. **Upload** `WIDS_ESP32.ino` (Board = ESP32 Dev Module, Port = COM3).
+6. **Serial Monitor (115200)** should show `[WIFI] joined "MyWiFi": router ...` and then
+   `[CLOUD] report (... bytes): delivered`.
+7. **Watch the AWS MQTT test client** (subscribed to `wids/alerts`) — the JSON appears live. Type
+   **`t`** in Serial Monitor to send a test alert.
 
 ### ✅ M3 done when
 A JSON test message from the ESP32 shows up live in the AWS IoT **MQTT test client** on `wids/alerts`.
 
 ### Troubleshooting (first ESP32→AWS connections often need one small fix)
-- **Stuck on `NTP: syncing`** → your network may block NTP (UDP 123); try a phone hotspot. TLS can't
-  work without a correct clock.
-- **`connect failed (state=-2)`** → TLS/cert issue: check all 3 certs are pasted whole, the
+- **`[WIFI] try 1 did not work`, again and again** → name or password in `secrets.h` wrong, or the
+  network has no 2.4 GHz.
+- **`no MQTT connection (state -2)`** → TLS/cert issue: check all 3 certs are pasted whole, the
   certificate is **ACTIVE**, the policy is **attached to the certificate**, and the **endpoint/region**
   are right.
-- **`state=5`** (unauthorized) → policy problem, or the client ID isn't exactly `WIDS_ESP32`.
-- **`PUBLISH FAILED`** → not connected, or the policy doesn't allow `wids/alerts` (topic is
+- **`(state 5)`** (unauthorized) → policy problem, or the client ID isn't exactly `WIDS_ESP32`.
+- **`NOT delivered`** → not connected, or the policy doesn't allow `wids/alerts` (topic is
   case-sensitive).
 - **Serial says OK but nothing in the test client** → you're subscribed to a different topic/case;
   subscribe to `#` to see everything.
 
 ---
 
-## M4 — Wire detection to alert (the sniff ↔ send mode switch)
+## M4 — Detect and send at the same time
 
-**Goal:** combine M2 (detection) + M3 (encrypted publish) into the real device. On boot it connects
-once (to learn its channel, sync time, and send a `device_online` ping), then sits in monitor mode.
-When it detects a deauth/disassoc flood — or you type `t` — it switches to station mode, connects,
-publishes an encrypted alert to `wids/alerts`, and returns to monitoring. Same sketch as M3, now
-grown: [`firmware/WIDS_ESP32/WIDS_ESP32.ino`](../firmware/WIDS_ESP32/WIDS_ESP32.ino). No new libraries;
-`secrets.h` unchanged.
+**Goal:** combine M2 (detection) + M3 (encrypted publish) into the real device. The sensor is a normal
+member of your WiFi and stays connected. At the same time it listens to all management frames on the
+router's channel. When it detects a flood of "you are disconnected" messages in your router's name — or
+you type `t` — it sends an encrypted alert to `wids/alerts`. Same sketch as M3:
+[`firmware/WIDS_ESP32/WIDS_ESP32.ino`](../firmware/WIDS_ESP32/WIDS_ESP32.ino).
 
 ### Steps
-1. Re-upload `WIDS_ESP32.ino` (Board = ESP32 Dev Module, Port = COM3).
-2. Serial Monitor (115200): watch `WiFi connected → NTP → AWS connected → device_online published →
-   [MONITOR] promiscuous ON`.
-3. Type **`t`** + Enter to simulate an attack. Watch the phases
-   `[DETECT] → [SWITCH] → [ALERT] publishing → [RESUME]`, and the alert JSON appears in your AWS MQTT
-   test client on `wids/alerts`.
+1. Serial Monitor (115200): type **`t`** + Enter. Watch `[TEST] test alert queued` and
+   `[CLOUD] alert (... bytes): delivered`. The JSON appears in your AWS MQTT test client.
+2. Type **`s`** for the status: WiFi signal, devices found, free memory, last answer from the cloud.
+3. Unplug the router for a minute. The sensor prints `connection lost`, keeps trying every 10 seconds and
+   comes back by itself.
 
-### Why the mode switch?
-One radio, two jobs. To *sniff*, the ESP32 sits unconnected on the AP's channel; to *send*, it must
-associate to the AP. It can't do both robustly during an attack (a deauth flood knocks its own link
-off), so it **monitors → switches → sends → resumes**. The brief (~1–10 s) "blind window" while
-sending is why we report attack *episodes* and use a cooldown.
+### Why not switch between listening and sending?
+The first version did: it left the WiFi to listen and joined it again for every message. One message took
+about 15 seconds, it was blind during that time, and a failed attempt was simply dropped. Listening and
+being connected can go together, because both happen on the router's channel. An attack that throws the
+sensor itself off the WiFi does not stop the alert either: it stays in a piece of memory that survives a
+restart and is sent when the connection is back.
+
+### What keeps it running
+| Problem | What it does |
+|---|---|
+| WiFi gone | tries every 10 seconds, switches the radio off and on after 4 tries, restarts itself after 30 minutes |
+| Cloud not reachable | tries again after 5 s, 15 s and 1 minute, then joins the WiFi again, then switches the radio off and on, and restarts itself after 15 minutes. If that did not help, the next restart waits 45 minutes |
+| Program hangs | the watchdog restarts it after 2 minutes |
+| Memory runs low, or is in pieces too small for an encrypted upload | restarts itself after 5 minutes |
+
+After each restart the next report says why it happened. You see it in the app when you tap the sensor, and
+in the email "The sensor is back online" when it was away for more than 30 minutes.
 
 ### ✅ M4 done when
-Typing `t` (or a real deauth flood) produces an alert JSON in the MQTT test client, and the device
-prints `[RESUME]` and returns to monitoring.
+Typing `t` produces an alert JSON in the MQTT test client, and the sensor comes back by itself after the
+router was off.
 
 ---
 
@@ -198,13 +217,12 @@ notification). All cloud-side, serverless, free. Full guide:
 In short (**order matters** — SNS first, then Lambda, then the Rule):
 1. **SNS** → create Standard topic `wids-alerts` → add an **Email** subscription → **confirm** the link
    AWS emails you.
-2. **Lambda** `wids-alert-handler` (Python) → paste
-   [`cloud/lambda/lambda_function.py`](../cloud/lambda/lambda_function.py) → set env var
-   `SNS_TOPIC_ARN` → add inline `sns:Publish` policy
-   ([`cloud/lambda/lambda-sns-policy.json`](../cloud/lambda/lambda-sns-policy.json)) → log retention
-   7 days. Keep it **non-VPC** (a VPC would need a paid NAT gateway).
-3. **IoT Rule** `wids_alert_rule` → SQL `SELECT * FROM 'wids/alerts' WHERE event <> 'device_online'`
-   → action **Lambda** → `wids-alert-handler`.
+2. **Lambda** `wids-alert-handler` (Python) → upload the zip that `python tools/build_lambda_zips.py`
+   makes (`cloud/build/wids-alert-handler.zip`) → timeout 15 seconds → set env var `SNS_TOPIC_ARN` → add
+   the inline policy ([`cloud/lambda/lambda-sns-policy.json`](../cloud/lambda/lambda-sns-policy.json)) →
+   log retention 7 days. Keep it **non-VPC** (a VPC would need a paid NAT gateway).
+3. **IoT Rule** `wids_alert_rule` → SQL `SELECT * FROM 'wids/alerts'` → action **Lambda** →
+   `wids-alert-handler`. The Lambda decides by itself what is worth an email.
 4. **Test:** type `t` on the device → an email arrives within seconds.
 
 ### ✅ M5 done when
@@ -215,71 +233,75 @@ to end: sensor → encrypted cloud → your pocket.
 
 ## M6 — Evil-twin / rogue-AP detection
 
-**Goal:** detect a rogue access point impersonating your network — same SSID name, but a new/unknown
-BSSID. Same sketch, now grown: [`firmware/WIDS_ESP32/WIDS_ESP32.ino`](../firmware/WIDS_ESP32/WIDS_ESP32.ino).
-No new libraries or `secrets.h` changes.
+**Goal:** detect a rogue access point impersonating your network — same SSID name, but an unknown BSSID.
+Same sketch: [`firmware/WIDS_ESP32/WIDS_ESP32.ino`](../firmware/WIDS_ESP32/WIDS_ESP32.ino).
 
 ### How it works
-At boot it scans and records every BSSID currently broadcasting your SSID as "known-good"
-(`[BASELINE]` lines). Every `SCAN_INTERVAL_MS` (default 3 min) it briefly pauses monitoring, rescans,
-and if your SSID appears under a BSSID it didn't record at boot, it fires an `evil_twin` alert through
-the same cloud pipeline.
+In its first three scans ever, the sensor takes every access point with your network name as yours and
+writes them to flash (`[TWIN] learned 2 access point(s) of ours`). After that it scans every 5 minutes. A
+new access point with your name is reported when it was seen in **two** scans, at most once a day. An
+access point the sensor itself is connected to counts as yours too, because it accepted your password. If
+somebody else set that one up, you hear about it in another way: the cloud mails "Your WiFi has a new
+access point".
 
-### Steps
-1. Re-upload `WIDS_ESP32.ino`. On boot, watch the `[BASELINE]` lines list your real AP(s).
-2. Confirm normal `[MONITOR]` + `[status]` operation, plus a `[SCAN] done` line every 3 minutes.
+New router, extender or mesh box? Type **`r`** in the Serial Monitor to learn again, or tap "This is
+mine" at the alert in the app.
 
 ### Test it (real evil twin — on your OWN SSID only)
-1. *(Optional, for faster testing)* temporarily set `SCAN_INTERVAL_MS` to `30000UL` and re-upload.
-2. On a second phone/laptop, create a **hotspot named exactly like your WiFi** (e.g. `MyWiFi`).
-3. Within one scan interval you'll see `[SCAN] EVIL TWIN suspected ...` and get an email
-   `[WIDS] Evil-twin / rogue AP detected`.
-4. Turn the hotspot off afterward. (A reboot re-baselines, clearing state.)
+1. *(Optional, for faster testing)* temporarily set `TWIN_SCAN_MS` to `30000UL` and upload.
+2. On a second phone/laptop, create a **hotspot named exactly like your WiFi** (e.g. `MyWiFi`), on
+   2.4 GHz.
+3. After two scans you see `[TWIN] another access point uses our name` and get the email
+   `[WIDS] Evil-twin access point detected`.
+4. Turn the hotspot off and set `TWIN_SCAN_MS` back to `300000UL`.
 
 ### ✅ M6 done when
-Standing up a same-named hotspot triggers an `evil_twin` email; turning it off + rebooting returns to
-normal. Honest limits (good for the writeup): 2.4 GHz only, and a twin that clones your *exact* BSSID
-can't be distinguished this way.
+Standing up a same-named hotspot triggers the email. Honest limits (good for the writeup): 2.4 GHz only,
+and a twin that clones your *exact* BSSID can't be distinguished this way.
 
 ---
 
-## M7 — Unknown / new-device detection
+## M7 — Devices on the network
 
-**Goal:** alert when a device with an unrecognized MAC joins your network. Same sketch, grown:
-[`firmware/WIDS_ESP32/WIDS_ESP32.ino`](../firmware/WIDS_ESP32/WIDS_ESP32.ino). One small cloud change:
-the alert JSON now uses a generic `mac` field, so the Lambda is re-deployed too.
+**Goal:** know who is connected right now, what each device is, and get one email when a device connects
+that was never there before. This needs the `WidsAlerts` table ([HARDENING.md](HARDENING.md) step 2) and
+the app ([DASHBOARD-APP.md](DASHBOARD-APP.md)).
 
 ### How it works
-Devices send an 802.11 (re)association request when they join — a management frame we already capture;
-its source address is the joining device's MAC. For the first `DEVICE_LEARN_MS` (default 5 min) the
-device silently **learns** the MACs it sees ("trust on first use"); after that, the first time a
-brand-new MAC associates with your network it fires an `unknown_device` alert. Each MAC alerts once.
-The learned list is **saved to flash (NVS)**, so it survives power cycles — a reboot no longer flags
-your own devices. Type **`r`** in the Serial Monitor to wipe the baseline and re-learn (e.g. after
-getting a new phone).
+- **Who is there?** Every 5 minutes the sensor asks each address in the network "who has this address?"
+  (ARP). A connected device has to answer that, on 2.4 GHz, 5 GHz and cable. Devices it already knows are
+  asked every minute, because sleeping phones miss a question. No answer for 15 minutes = gone.
+- **What is it?** Most devices tell the network something about themselves: phones give the router a name
+  when they join (DHCP), computers answer with their Windows name (NetBIOS), TVs and speakers with a name
+  and a model (mDNS, UPnP). Where nothing is said, the first half of the address tells the maker. The app
+  always shows the reason next to the answer.
+- **Is it new?** The cloud keeps the list, not the sensor. The first 24 hours are for getting to know the
+  network. After that, a device that was never there before causes one email.
+- **Phones that change their address:** a phone that comes back under another private address, but with
+  the same name of its own, is linked to the phone you know. One that says no name appears as a new
+  device; in the app you choose "Same device as" once.
+- **Computers** are never linked by their name, because two computers can have the same one. A computer
+  on cable *and* WiFi has two addresses, so it appears twice until you join the two in the app.
 
-### Steps
-1. **Re-deploy the Lambda:** open `wids-alert-handler`, paste the updated
-   [`cloud/lambda/lambda_function.py`](../cloud/lambda/lambda_function.py), **Deploy**. (It tolerates
-   both the old `bssid` and new `mac` field, so nothing breaks.)
-2. **Re-upload** `WIDS_ESP32.ino`. On boot watch `[BASELINE]`, then `Learning known devices for 300s`
-   and `[LEARN] known device: ...` lines as your gadgets check in.
+The first version listened for devices that *ask* the router to let them in. That also counted
+neighbours' phones that never got in, and it missed everything on 5 GHz.
 
 ### Test it
-1. *(Recommended)* temporarily set `DEVICE_LEARN_MS` to `30000UL` (30 s) and re-upload. If it says a
-   baseline was loaded from flash, type **`r`** first to clear it and start a fresh learning window.
-2. Wait until it stops printing `[LEARN]` lines (learning window over).
-3. Connect a device that WASN'T on the WiFi during learning — a laptop, a friend's phone, or toggle a
-   phone's WiFi off→on (Forget + rejoin forces a fresh MAC on some phones).
-4. You'll see `[JOIN] NEW device joined: <mac>` and get an email `[WIDS] Unknown device joined`.
+1. Type **`s`** in the Serial Monitor. After about a minute it lists the devices with their names.
+2. Open "Devices" in the app. The connected ones are green. Tap one to see what it is, why the system thinks
+   so, and at which hours it was connected.
+3. After the first day, connect a device that was never on your WiFi. You get the email
+   `[WIDS] New device joined`, with what the device is behind it.
+
+   Don't want to wait a day? DynamoDB → Explore items → `WidsAlerts` → the item with `device` = `META` →
+   set `learn_until` to `1`.
 
 ### ✅ M7 done when
-A device joining after the learning window produces an `unknown_device` email. Set `DEVICE_LEARN_MS`
-back to `300000UL` afterward.
+The app lists your devices, and a new device causes one email.
 
 ### Honest limits (for the writeup)
-Phones randomize MACs (noisier than deauth); a device connected before boot that never re-joins won't
-be seen; MAC-only (no hostnames — traffic is encrypted); 2.4 GHz + home channel only.
+A device that says nothing about itself and hides its address stays "phone or tablet, probably". A guest
+network is usually separated from the home network, so the sensor cannot see the devices in it.
 
 ---
 

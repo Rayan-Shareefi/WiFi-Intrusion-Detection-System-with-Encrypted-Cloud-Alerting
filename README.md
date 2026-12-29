@@ -18,7 +18,13 @@ I built it to watch my own home network. It warns about three things:
 - A fake copy of the network with the same name (an evil-twin access point).
 - A device the system has never seen before joining the network.
 
-Each alert goes to an email and to a dashboard that works on a computer and on an iPhone.
+Each alert goes to an email and to a dashboard that works on a computer and on an iPhone. It says what
+happened, whether it is bad, and what to do about it ([all alerts](docs/ALERTS.md)).
+
+The dashboard also shows which devices are connected right now and what each one most likely is, with
+the reason ("PlayStation, because it is made by Sony Interactive Entertainment"). I can give every
+device a name, and the name stays. For a device I do not recognise, it shows at which hours of the last
+week it was connected, which helps to find out whose it is.
 
 <p align="center">
   <img src="docs/media/dashboard.png" width="820"
@@ -29,12 +35,17 @@ Each alert goes to an email and to a dashboard that works on a computer and on a
 
 <p align="center"><img src="docs/architecture.svg" width="900" alt="Architecture: ESP32 sensor, AWS IoT Core, Lambda, SNS email, DynamoDB, dashboard"></p>
 
-- The ESP32 listens to Wi-Fi management frames, which are never encrypted, even on WPA2. It does not
-  need the Wi-Fi password to see these attacks.
-- When it detects one, it connects for a moment and sends the alert over MQTT with mutual TLS, using
-  its own X.509 certificate, to AWS IoT Core.
-- AWS Lambda sends the email (Amazon SNS) and stores the alert (DynamoDB). A second Lambda serves the
-  token-protected dashboard.
+- The ESP32 is a normal member of the Wi-Fi and listens to the Wi-Fi management frames on the same
+  channel at the same time. On most WPA2 networks these frames are not encrypted. Only frames in the name
+  of my own router count, so a busy neighbourhood does not cause alarms.
+- Every five minutes it asks the network who is there (ARP), and it reads the names that devices tell
+  the network about themselves (DHCP, NetBIOS, mDNS, UPnP).
+- It reports to an AWS Lambda function over HTTPS. One line in the sketch switches to MQTT with mutual
+  TLS and an X.509 certificate of its own, through AWS IoT Core.
+- The Lambda function decides what is worth an email (Amazon SNS) and keeps the records (DynamoDB). A
+  second one serves the token-protected dashboard.
+- When the Wi-Fi or the cloud is gone, or the program hangs, the sensor recovers by itself and says
+  afterwards what the reason was. When it is silent for more than 30 minutes, AWS sends an email.
 - Everything on AWS is serverless and inside the free tier. Each part may only do its one job
   (least-privilege IAM). The full threat model is in [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md).
 
@@ -50,23 +61,39 @@ You need an ESP32-WROOM-32, a USB data cable and a free AWS account.
 | Email alerts | [cloud/cloud-alerting-setup.md](cloud/cloud-alerting-setup.md) |
 | Dashboard app | [docs/DASHBOARD-APP.md](docs/DASHBOARD-APP.md) |
 | Hardening and the sensor-offline alarm | [docs/HARDENING.md](docs/HARDENING.md) |
+| Update from the first version | [docs/UPDATE.md](docs/UPDATE.md) |
 
 Your Wi-Fi details and the device keys go in `firmware/WIDS_ESP32/secrets.h`, which git ignores.
 Copy `secrets.example.h` to start.
 
+The tests need no board and no AWS account:
+
+```
+python -m unittest discover -s tests
+```
+
 ## Limits
 
-- 2.4 GHz only, and one channel at a time (the channel of your own router).
-- While it sends an alert it stops listening for a few seconds, so it reports attack episodes,
-  not every frame.
+- It sees attacks on 2.4 GHz only, on the channel of your own router. The device list also covers 5 GHz
+  and cable.
+- Looking for fake access points means visiting the other channels. For those two seconds every five
+  minutes it does not listen.
 - Networks with Protected Management Frames (WPA3, 802.11w) already block the classic
   deauthentication attack, so there is less to detect.
-- Phones that change their Wi-Fi address (MAC randomization) can show up as new devices.
+- A router that restarts sends the same "disconnect" messages as an attacker. When they arrive about as
+  strong as the router's own signal, the dashboard lists them but there is no email. An attacker with about
+  the same signal strength causes no email either, so the sensor belongs close to the router.
+- Phones change their Wi-Fi address (MAC randomization). A phone that also tells its name is recognised
+  again; one that does not can show up as a new device. In the dashboard the two can be joined.
+- "What is it?" is an answer with a reason, not a certainty. A device that says nothing about itself
+  stays "not identified" until you name it.
+- It never blocks anybody. It tells you who is there, and the router decides who gets in. If somebody should
+  not be there, change the Wi-Fi password.
 
 ## Use it on your own network only
 
-It only listens; it never attacks. If you test it by sending attack frames, do that only against
-equipment you own.
+It never attacks. It listens, and it asks the devices in its own network who they are. If you test it by
+sending attack frames, do that only against equipment you own.
 
 ## License
 

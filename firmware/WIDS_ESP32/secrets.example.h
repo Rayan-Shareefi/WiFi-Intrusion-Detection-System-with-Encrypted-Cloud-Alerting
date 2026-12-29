@@ -12,11 +12,12 @@
 // ===========================================================================
 #pragma once
 
-// ---- Home WiFi (the device connects briefly, only to send an alert) -------
+// ---- Home WiFi (the device stays connected; use the 2.4 GHz name) ----------
+// Changed the WiFi password? Then change it here too and upload the sketch again.
 #define WIFI_SSID       "YOUR_WIFI_NAME"
 #define WIFI_PASSWORD   "YOUR_WIFI_PASSWORD"
 
-// ---- AWS IoT Core ---------------------------------------------------------
+// ---- AWS IoT Core (used ONLY if USE_HTTPS_INGEST is switched off) ----------
 // Your endpoint: AWS IoT console -> Settings -> "Device data endpoint".
 // Example shape: xxxxxxxxxxxxxx-ats.iot.eu-central-1.amazonaws.com   (note -ats)
 #define AWS_IOT_ENDPOINT   "xxxxxxxxxxxxxx-ats.iot.eu-central-1.amazonaws.com"
@@ -26,14 +27,16 @@
 #define AWS_THING_NAME     "WIDS_ESP32"
 #define AWS_TOPIC_ALERTS   "wids/alerts"
 
-// ---- $0-forever HTTPS ingest (used ONLY if USE_HTTPS_INGEST is enabled) ----
+// ---- HTTPS to a Lambda Function URL (the default, free forever) ------------
 // Create a Function URL on the wids-alert-handler Lambda -> see docs/ZERO-COST-FOREVER.md.
+// There are two Lambdas with two addresses: this is NOT the dashboard's address.
 // The token must match the Lambda's INGEST_TOKEN environment variable.
 #define LAMBDA_URL          "https://xxxxxxxxxxxxxxxxx.lambda-url.eu-central-1.on.aws/"
 #define ALERT_BEARER_TOKEN  "PASTE_A_LONG_RANDOM_TOKEN"
 
 // ---------------------------------------------------------------------------
-//  X.509 credentials (the 3 files you downloaded in Phase A).
+//  X.509 credentials (the 3 files you downloaded in Phase A). The HTTPS path
+//  needs only the first one, Amazon Root CA 1: it proves that it really is AWS.
 //  For each one: open the file in Notepad, Select-All, Copy, then REPLACE the
 //  single PASTE_... line below with the whole file — INCLUDING its own
 //  -----BEGIN...----- and -----END...----- lines. Don't add or remove anything

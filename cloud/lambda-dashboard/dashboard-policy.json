@@ -2,13 +2,34 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ReadWidsHistory",
+      "Sid": "ReadEverythingInTheTable",
       "Effect": "Allow",
       "Action": [
         "dynamodb:Query",
         "dynamodb:GetItem"
       ],
       "Resource": "arn:aws:dynamodb:eu-central-1:ACCOUNT_ID:table/WidsAlerts"
+    },
+    {
+      "Sid": "ChangeOnlyDevicesAndOwnAccessPoints",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem"
+      ],
+      "Resource": "arn:aws:dynamodb:eu-central-1:ACCOUNT_ID:table/WidsAlerts",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:LeadingKeys": [
+            "DEV",
+            "MUTE"
+          ]
+        },
+        "Null": {
+          "dynamodb:LeadingKeys": "false"
+        }
+      }
     }
   ]
 }
