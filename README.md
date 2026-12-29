@@ -3,7 +3,7 @@
 An ESP32 chip that watches a Wi-Fi network for attacks and sends an encrypted alert to a phone
 through AWS, within seconds. It runs on the AWS free tier, so it costs $0 a month.
 
-**Live demo: [wids-demo.vercel.app](https://wids-demo.vercel.app)** (sample data)
+**Live demo: [wids-demo.vercel.app](https://wids-demo.vercel.app)** (the real app with made-up devices)
 
 <p align="center">
   <img src="docs/media/demo.gif" width="720"
@@ -28,7 +28,7 @@ week it was connected, which helps to find out whose it is.
 
 <p align="center">
   <img src="docs/media/dashboard.png" width="820"
-       alt="The dashboard: sensor online, three recent alerts (deauthentication flood, unknown device joined, evil-twin access point)">
+       alt="The dashboard: sensor online, 5 alerts, 7 of 10 devices connected, the three newest alerts (new device joined, deauthentication flood, evil-twin access point), the router and the sensor">
 </p>
 
 ## How it works

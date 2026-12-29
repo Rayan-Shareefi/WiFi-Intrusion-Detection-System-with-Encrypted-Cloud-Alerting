@@ -90,8 +90,9 @@ itself.
 **Nobody is ever blocked.** The app and the sensor only show who is there. If somebody should not be on your
 WiFi, change its password in the router.
 
-Want to see it first, without AWS and without a sensor? `python tools/preview_dashboard.py` runs the app on
-your computer with made-up devices.
+Want to see it first, without AWS and without a sensor? Open the [live demo](https://wids-demo.vercel.app), or
+run `python tools/preview_dashboard.py` to have the app on your computer with made-up devices. The live demo is
+made from this app. When you change the app, `python tools/build_demo.py` makes the demo again.
 
 ---
 

@@ -2,10 +2,11 @@
 <!--
   WIDS animated explainer — a looping motion graphic that cycles through all three
   detections: ESP32 detects -> encrypted alert to AWS (which processes it) -> iPhone.
+  The names and second lines are the ones the app shows (see webapp/demo).
 
   MAKE IT A VIDEO/GIF for LinkedIn:
    1. Open in a browser, press F11 (full screen).
-   2. Record ~22 seconds (cycles deauth -> evil-twin -> unknown device) with
+   2. Record ~22 seconds (cycles deauthentication flood -> evil twin -> new device) with
       ScreenToGif (Windows, records straight to GIF), Xbox Game Bar (Win+G), or OBS.
 -->
 <html lang="en">
@@ -21,7 +22,7 @@
     color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif}
   .stage{width:min(1140px,97vw)}
   .title{text-align:center;font-size:32px;font-weight:800}
-  .sub{text-align:center;color:var(--dim);font-size:17px;margin:10px 0 70px}
+  .sub{text-align:center;color:var(--dim);font-size:17px;margin:8px 0 30px}
 
   .row{display:flex;align-items:center;justify-content:center;gap:0}
   .node{flex:none;width:220px;background:var(--card);border:2px solid var(--line);border-radius:16px;
@@ -47,10 +48,10 @@
   .p2{animation:travel2 7s infinite}
 
   /* iPhone */
-  .phone{flex:none;width:180px;display:flex;justify-content:center}
-  .iphone{width:158px;height:288px;border-radius:42px;background:#05070f;border:4px solid #2b3663;
+  .phone{flex:none;width:212px;display:flex;justify-content:center}
+  .iphone{width:190px;height:346px;border-radius:46px;background:#05070f;border:4px solid #2b3663;
     position:relative;box-shadow:0 14px 40px rgba(0,0,0,.5), inset 0 0 0 2px #0d1226}
-  .screen{position:absolute;inset:7px;border-radius:35px;background:linear-gradient(180deg,#12183a 0%,#0a0f24 100%);overflow:hidden}
+  .screen{position:absolute;inset:7px;border-radius:39px;background:linear-gradient(180deg,#12183a 0%,#0a0f24 100%);overflow:hidden}
   .island{position:absolute;top:16px;left:50%;transform:translateX(-50%);width:58px;height:17px;background:#000;border-radius:11px;z-index:4}
   .sidebtn{position:absolute;right:-6px;top:84px;width:4px;height:38px;background:#2b3663;border-radius:2px}
   .voldn{position:absolute;left:-6px;top:74px;width:4px;height:30px;background:#2b3663;border-radius:2px}
@@ -59,10 +60,10 @@
     padding:12px 8px;text-align:center;box-shadow:0 6px 16px rgba(0,0,0,.35);
     opacity:0;transform:translateY(14px);animation:bannerIn 7s infinite}
   .banner .ic{width:30px;height:30px;border-radius:8px;background:var(--bad);display:flex;align-items:center;justify-content:center;font-size:17px;margin:0 auto 8px}
-  .banner .t{font-size:13.5px;font-weight:800;color:#111;line-height:1.2}
-  .banner .m{font-size:11px;color:#555;margin-top:3px;line-height:1.2}
+  .banner .t{font-size:15px;font-weight:800;color:#111;line-height:1.2;text-wrap:balance}
+  .banner .m{font-size:12.5px;color:#444;margin-top:4px;line-height:1.25;text-wrap:balance;white-space:pre-line}
 
-  .foot{text-align:center;color:var(--dim);font-size:16px;margin-top:66px}
+  .foot{text-align:center;color:var(--dim);font-size:17px;margin-top:32px}
   .foot b{color:var(--ok)}
 
   @keyframes espFlash{0%{border-color:var(--line)}1%{border-color:var(--bad);box-shadow:0 0 36px 6px rgba(248,113,113,.7)}9%{border-color:var(--line);box-shadow:none}100%{border-color:var(--line)}}
@@ -83,7 +84,7 @@
 
     <div class="row">
       <div class="node esp">
-        <div class="detect" id="detect">⚠ Deauth attack detected</div>
+        <div class="detect" id="detect">⚠ Deauthentication flood</div>
         <div class="big">ESP32</div><div class="small">sniffing 802.11</div>
       </div>
 
@@ -104,22 +105,22 @@
             <div class="clock">9:41</div>
             <div class="banner">
               <span class="ic">🛡️</span>
-              <div class="t" id="ptitle">Deauth attack</div>
-              <div class="m" id="pmeta">−42 dBm</div>
+              <div class="t" id="ptitle">Deauthentication flood</div>
+              <div class="m" id="pmeta">aimed at all your devices</div>
             </div>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="foot">detects <b>deauth</b>, <b>evil-twin</b> &amp; <b>unknown devices</b> — encrypted &amp; serverless</div>
+    <div class="foot">detects <b>deauth floods</b>, <b>evil twins</b> &amp; <b>new devices</b> — and explains every alert</div>
   </div>
 
 <script>
   var scenes = [
-    {d:'⚠ Deauth attack detected',  t:'Deauth attack',   m:'−42 dBm',       c:'#f87171'},
-    {d:'⚠ Evil-twin AP detected',   t:'Evil twin AP',    m:'unknown BSSID', c:'#f87171'},
-    {d:'⚠ Unknown device joined',   t:'Unknown device',  m:'AzureWave',     c:'#fbbf24'}
+    {d:'⚠ Deauthentication flood',  t:'Deauthentication flood',  m:'aimed at all your devices',     c:'#f87171'},
+    {d:'⚠ Evil-twin access point',  t:'Evil-twin access point',  m:'82:AA:BB:00:00:03\n-71 dBm',   c:'#fbbf24'},
+    {d:'⚠ New device joined',       t:'New device joined',       m:'Pixel-8\nGoogle Pixel phone',   c:'#fbbf24'}
   ];
   var i = 0;
   function set(){
@@ -127,7 +128,7 @@
     document.getElementById('detect').textContent = s.d;
     document.getElementById('ptitle').textContent = s.t;
     document.getElementById('pmeta').textContent  = s.m;
-    document.querySelector('.banner .ic').style.background = s.c;   // match dashboard severity colour
+    document.querySelector('.banner .ic').style.background = s.c;   // the colours of the app: red = act, yellow = have a look
     i++;
   }
   set();
