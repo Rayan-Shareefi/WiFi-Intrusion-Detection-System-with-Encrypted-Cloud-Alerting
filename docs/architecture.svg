@@ -31,7 +31,7 @@
   <text x="80" y="326" fill="#8794c4" font-size="11.5">same SSID under an unknown BSSID</text>
 
   <rect x="64" y="344" width="282" height="52" rx="10" fill="#0e1430" stroke="#26325e"/>
-  <text x="80" y="370" fill="#e8edff" font-size="14" font-weight="600">Unknown device joined</text>
+  <text x="80" y="370" fill="#e8edff" font-size="14" font-weight="600">New device joined</text>
   <text x="80" y="388" fill="#8794c4" font-size="11.5">asks the network who is there, and what it is</text>
 
   <text x="64" y="430" fill="#34d399" font-size="12" font-weight="700">HTTPS with a token, or MQTT with X.509</text>
