@@ -15,8 +15,9 @@ from fake_aws import Aws
 
 ROUTER, NEIGHBOUR, SENSOR = "60:11:22:33:44:55", "82:AA:BB:CC:DD:EE", "24:0A:C4:01:02:03"
 LAPTOP, CONSOLE, PHONE, PHONE2 = "38:7A:0E:01:02:03", "04:F7:78:01:02:03", "2A:01:02:03:04:05", "BE:01:02:03:04:06"
-COMPUTER = "54:27:1E:0A:0B:0C"
+COMPUTER, OTHER, OTHER2 = "54:27:1E:0A:0B:0C", "46:01:02:03:04:07", "4A:01:02:03:04:08"
 HOUR, DAY = 3600, 86400
+IPHONE, GALAXY = dict(dn="iPhone", do="1,121,3,6,15,108,114,119,252"), dict(dn="Dads-Galaxy-S23", dv="android-dhcp-15", do="1,3,6,15,26,28,51,58,59,43")
 
 
 class Case(unittest.TestCase):
@@ -196,7 +197,7 @@ class NewDevices(Case):
         self.report(self.host(PHONE2, "192.168.1.22"))
         self.assertNotIn("same_as", self.device(PHONE2))
         self.report(self.host(PHONE2, "192.168.1.22", dn="Dads-Galaxy-S23"))
-        self.assertEqual(PHONE, self.device(PHONE2)["same_as"])
+        self.assertEqual(PHONE2, self.device(PHONE)["same_as"])   # without a name from the user, the address in use is the entry
 
     def test_a_device_is_never_linked_to_itself_or_to_the_router(self):
         number = lambda mac: int(mac.replace(":", ""), 16)
@@ -326,6 +327,286 @@ class NewDevices(Case):
             self.now += 2 * DAY
             self.report(*hosts)
             self.assertEqual((4, 2), (len(asked), len(slept)))
+
+
+class NewAddresses(Case):
+    """A phone makes up a new address for every WiFi name, and some change it every few weeks. It stays one entry."""
+
+    WORK = {*range(17, 24), *range(0, 8)}                         # the hours at home of somebody who works from 8 to 17
+    ALWAYS = set(range(24))
+
+    def setUp(self):
+        super().setUp()
+        self.now = 1_800_000_000 // DAY * DAY
+        self.on, self.heard = set(), {}                           # who is connected, and what the sensor knows about every address
+
+    def tell(self):
+        """A report of the sensor: everybody who answered during the last 15 minutes."""
+        for mac in self.on:
+            self.heard[mac]["last"] = self.now - 5
+        self.report(*[dict(m=mac, i=f"192.168.1.{n}", s=self.now - k["last"], j=self.now - k["joined"], **k["facts"])
+                      for n, (mac, k) in enumerate(self.heard.items(), 20) if self.now - k["last"] <= 900])
+
+    def join(self, mac, facts, after=20):
+        self.now += after
+        self.on.add(mac)
+        self.heard[mac] = dict(facts=facts, joined=self.now, last=self.now)
+        self.now += 9                                             # that long the sensor waits before it reports somebody new
+        self.tell()
+
+    def wait(self, minutes):
+        for _ in range(minutes // 5):
+            self.now += 300
+            self.tell()
+
+    def live(self, days, *phones):
+        """phones: (address, facts, hours at home)"""
+        for _ in range(round(days * 96)):
+            self.now += 900
+            home = {mac: facts for mac, facts, hours in phones if self.now // HOUR % 24 in hours}
+            self.on &= home.keys()
+            for mac in [m for m in home if m not in self.on]:
+                self.join(mac, home[mac], 0)
+            self.tell()
+
+    def record(self, mac):
+        return self.aws.table.one("DEV", int(mac.replace(":", ""), 16))
+
+    def entries(self):
+        devices = {d["mac"]: d for d in self.aws.table.of("DEV") if not d.get("role")}
+        return sorted({self.fn.find_root(m, devices) for m in devices})
+
+    def test_it_switches_to_the_other_wifi_name_at_home(self):
+        """The old address stays on the sensor's list for 15 minutes. That made two entries of one phone."""
+        for facts in (GALAXY, IPHONE):
+            with self.subTest(facts["dn"]):
+                self.aws.table.items.clear()
+                self.on.clear()
+                self.live(1.5, (PHONE, facts, self.ALWAYS))
+                self.mails.clear()
+                self.on.clear()
+                self.join(PHONE2, facts)
+                self.wait(30)
+                self.assertEqual(([PHONE2], "auto", []), (self.entries(), self.device(PHONE)["linked"], self.mails))
+                for mac in (PHONE, PHONE2) * 6:                   # and back and forth, sometimes before the old address is off the list
+                    self.on.clear()
+                    self.join(mac, facts)
+                    self.wait(5)
+                self.assertEqual(([PHONE2], []), (self.entries(), self.mails))
+                self.assertNotIn("apart", {*self.device(PHONE), *self.device(PHONE2)})
+
+    def test_it_comes_home_with_a_new_address(self):
+        """Nobody saw the change, so it looks like a visitor: one email that says who it may be, and later one entry again."""
+        self.live(5, (PHONE, IPHONE, self.WORK))
+        self.record(PHONE)["name"] = "Dad's phone"
+        self.mails.clear()
+        self.live(1, (PHONE2, IPHONE, self.WORK - set(range(0, 8))))
+        self.assertEqual(["[WIDS] New device joined: iPhone (04:06)"], [m[0] for m in self.mails])
+        for part in ("Perhaps    : Dad's phone, back with a new address", "Same device as", "joins them by itself after a few days"):
+            self.assertIn(part, self.mails[0][1])
+        self.assertEqual("Dad's phone", self.aws.table.of("WIDS_ESP32")[-1]["maybe"])
+        self.live(1.5, (PHONE2, IPHONE, self.WORK))
+        self.assertEqual([PHONE, PHONE2], self.entries())         # too early to be sure
+        self.live(2, (PHONE2, IPHONE, self.WORK))
+        self.assertEqual(([PHONE], "later", 1), (self.entries(), self.device(PHONE2)["linked"], len(self.mails)))
+
+    def test_it_comes_back_from_a_trip_with_a_new_address(self):
+        """That proves less, so it takes a week."""
+        self.live(5, (PHONE, IPHONE, self.WORK))
+        self.live(4)
+        self.live(6, (PHONE2, IPHONE, self.WORK))
+        self.assertEqual([PHONE, PHONE2], self.entries())
+        self.live(2, (PHONE2, IPHONE, self.WORK))
+        self.assertEqual([PHONE2], self.entries())
+
+    def test_a_name_of_its_own_is_enough(self):
+        self.live(5, (PHONE, GALAXY, self.WORK))
+        self.mails.clear()
+        self.live(1, (PHONE2, GALAXY, self.WORK))
+        self.assertEqual(([PHONE2], []), (self.entries(), self.mails))
+
+    def test_two_iphones_of_a_family_stay_two(self):
+        self.live(8, (PHONE, IPHONE, self.WORK), (PHONE2, IPHONE, set(range(12, 24))))
+        self.assertEqual([PHONE, PHONE2], self.entries())
+        self.assertEqual(([PHONE2], [PHONE]), (self.device(PHONE)["apart"], self.device(PHONE2)["apart"]))
+
+    def test_a_name_is_never_guessed(self):
+        """Two iPhones change their address on the same day. Which one is Dad's? Without names it does not matter, and two stay two."""
+        for name, before, entries in ((None, (PHONE, OTHER), [OTHER2, PHONE2]), ("Dad's phone", (PHONE, OTHER), [PHONE, OTHER, OTHER2, PHONE2]),
+                                      ("Dad's phone", (PHONE,), [PHONE, OTHER2, PHONE2])):
+            with self.subTest(name, before=before):
+                self.aws.table.items.clear()
+                self.live(5, *[(m, IPHONE, self.WORK) for m in before])
+                if name:
+                    self.record(PHONE)["name"] = name
+                self.live(9, (PHONE2, IPHONE, self.WORK), (OTHER2, IPHONE, self.WORK))
+                self.assertEqual(sorted(entries), self.entries())
+
+    def test_a_visitor_is_never_taken_for_a_family_phone_that_is_out(self):
+        self.live(5, (PHONE, IPHONE, self.WORK))
+        self.mails.clear()
+        self.live(1, (PHONE, IPHONE, self.WORK), (PHONE2, IPHONE, {11, 12, 13}))
+        self.assertEqual(1, len(self.mails))
+        self.live(9, (PHONE, IPHONE, self.WORK))
+        self.assertEqual(([PHONE, PHONE2], 1), (self.entries(), len(self.mails)))
+
+    def test_two_left_and_one_came(self):
+        self.live(3, (PHONE, IPHONE, self.ALWAYS), (OTHER, IPHONE, self.ALWAYS))
+        self.mails.clear()
+        self.on.clear()
+        self.join(PHONE2, IPHONE)
+        self.wait(30)
+        self.assertEqual((sorted([PHONE, OTHER, PHONE2]), 1), (self.entries(), len(self.mails)))
+
+    def test_one_phone_is_only_one_of_the_old_ones(self):
+        """A visitor had left on the same day. That entry stays the visitor's."""
+        self.live(4, (PHONE, IPHONE, self.WORK))
+        self.live(0.5, (PHONE, IPHONE, self.WORK), (OTHER, IPHONE, {1, 2}))
+        self.live(8.5, (PHONE2, IPHONE, self.WORK))
+        self.assertEqual(sorted([OTHER, PHONE2]), self.entries())
+
+    def test_visitors_who_left_again(self):
+        """They do not stand in the way of a phone that fits, and are not taken for one that is on a trip."""
+        self.live(5, (PHONE, IPHONE, self.WORK))
+        self.record(PHONE)["name"] = "Dad's phone"
+        self.live(1, (PHONE2, IPHONE, self.WORK), (OTHER, IPHONE, {19, 20}))
+        self.live(6, (PHONE2, IPHONE, self.WORK))
+        self.assertEqual(sorted([PHONE, OTHER]), self.entries())
+        self.aws.table.items.clear()
+        self.live(5, (PHONE, IPHONE, self.ALWAYS))
+        self.live(20 / 24)
+        self.live(37 / 24, (PHONE2, IPHONE, self.ALWAYS))         # a guest for two nights
+        self.live(5)
+        self.assertEqual([PHONE, PHONE2], self.entries())
+
+    def test_a_visitor_who_was_taken_for_a_family_phone(self):
+        """He came seconds after it had left. As soon as both are here, they are two, and the email follows."""
+        self.live(3, (PHONE, IPHONE, self.ALWAYS))
+        self.mails.clear()
+        self.on.clear()
+        self.join(PHONE2, IPHONE)
+        self.wait(40)
+        self.assertEqual(([PHONE2], []), (self.entries(), self.mails))
+        self.join(PHONE, IPHONE)
+        self.wait(20)
+        self.assertEqual(([PHONE, PHONE2], 1), (self.entries(), len(self.mails)))
+        self.assertEqual("[WIDS] New device joined: iPhone (04:06)", self.mails[0][0])
+        self.assertIn("At first it was taken for iPhone (04:05)", self.mails[0][1])
+        self.on.discard(PHONE)
+        self.wait(600)
+        self.assertEqual(([PHONE, PHONE2], 1), (self.entries(), len(self.mails)))
+
+    def test_only_the_wrong_link_is_cut(self):
+        """The family's phone has two addresses. The visitor was joined to the second one, and then it comes back with the first one."""
+        self.live(1.5, (PHONE, IPHONE, self.ALWAYS))
+        for mac in (OTHER, PHONE2, PHONE):
+            self.on.clear() if mac != PHONE else None
+            self.join(mac, IPHONE)
+            self.wait(40)
+        self.assertEqual((sorted([OTHER, PHONE2]), OTHER), (self.entries(), self.device(PHONE)["same_as"]))
+
+    def test_no_email_on_the_first_day(self):
+        self.live(0.3, (PHONE, IPHONE, self.ALWAYS))
+        self.on.clear()
+        for mac in (PHONE2, PHONE):
+            self.join(mac, IPHONE)
+            self.wait(40)
+        self.assertEqual(([PHONE, PHONE2], []), (self.entries(), self.mails))
+
+    def test_a_stranger_who_changes_the_address_at_once(self):
+        """The sensor was offline for some minutes, and its first report already has both addresses. One device, one email."""
+        self.live(1.5, (LAPTOP, {}, self.ALWAYS))
+        self.mails.clear()
+        self.now += 600
+        self.heard[PHONE], self.heard[PHONE2] = dict(facts=GALAXY, joined=self.now - 540, last=self.now - 360), dict(facts=GALAXY, joined=self.now - 350, last=self.now)
+        self.on.add(PHONE2)
+        self.wait(30)
+        self.assertEqual(([LAPTOP, PHONE2], ["[WIDS] New device joined: Dads-Galaxy-S23"]), (self.entries(), [m[0] for m in self.mails]))
+
+    def test_a_name_belongs_to_the_phone_that_is_in_use(self):
+        """Mom's new iPhone was taken for a visitor's. She gets her name, and then the visitor comes again."""
+        self.live(2, (PHONE, IPHONE, {15, 16, 17}))
+        self.live(5, (PHONE2, IPHONE, self.WORK))
+        self.assertEqual([PHONE2], self.entries())
+        self.record(PHONE2)["name"] = "Mom's phone"               # the app writes it to the entry
+        self.mails.clear()
+        self.live(1, (PHONE2, IPHONE, self.WORK), (PHONE, IPHONE, {18, 19, 20}))
+        self.assertEqual(([PHONE, PHONE2], None, []), (self.entries(), self.device(PHONE).get("name"), self.mails))
+
+    def test_one_phone_is_never_marked_as_two(self):
+        """The sensor missed that it joined, somebody else arrives, and the router still answers for the old address for a while."""
+        self.live(1.5, (PHONE, IPHONE, self.ALWAYS))
+        self.on.clear()
+        self.join(PHONE2, IPHONE)
+        self.wait(30)
+        for missed, router_answers in ((True, False), (False, True)):
+            for old, new in ((PHONE2, PHONE), (PHONE, PHONE2)):
+                joined = self.heard[new]["joined"]
+                self.on = {old} if router_answers else set()
+                self.join(new, IPHONE)
+                if missed:
+                    self.heard[new]["joined"] = joined
+                for n in range(6):                                # reports come quickly, because others arrive
+                    self.now += 60
+                    self.tell()
+                self.on = {new}
+                self.wait(30)
+        self.on.clear()                                           # ten minutes later it changes back, right after it answered once more
+        self.join(PHONE, IPHONE)
+        self.wait(10)
+        self.heard[PHONE]["last"], self.on = self.now + 10, {PHONE2}
+        self.now += 30
+        self.tell()
+        self.assertEqual(1, len(self.entries()))
+        self.assertNotIn("apart", {*self.device(PHONE), *self.device(PHONE2)})
+
+    def test_the_email_waits_only_while_it_is_unclear(self):
+        self.live(3, (PHONE, IPHONE, self.ALWAYS))
+        self.mails.clear()
+        self.on.clear()                                           # silent for two minutes: asleep, or gone?
+        self.join(PHONE2, IPHONE, after=100)
+        self.assertEqual([], self.mails)
+        self.on.add(PHONE)                                        # it was asleep
+        self.wait(5)
+        self.assertEqual(1, len(self.mails))
+        self.wait(60)
+        self.assertEqual(([PHONE, PHONE2], 1), (self.entries(), len(self.mails)))
+
+    def test_what_the_user_said_stays(self):
+        self.live(3, (PHONE, IPHONE, self.ALWAYS), (PHONE2, IPHONE, self.ALWAYS))
+        self.record(PHONE2).update(same_as=PHONE, linked="user")
+        self.live(1, (PHONE, IPHONE, self.ALWAYS), (PHONE2, IPHONE, self.ALWAYS))
+        self.assertEqual([PHONE], self.entries())                 # "it is one device", although both are connected
+        self.aws.table.items.clear()
+        self.live(5, (PHONE, IPHONE, self.WORK))
+        self.live(1, (PHONE2, IPHONE, self.WORK))
+        self.record(PHONE2)["linked"] = "no"
+        self.live(9, (PHONE2, IPHONE, self.WORK))
+        self.assertEqual([PHONE, PHONE2], self.entries())         # "it is not the same"
+        self.aws.table.items.clear()
+        self.live(1.5, (PHONE, GALAXY, self.ALWAYS))
+        self.on.clear()
+        self.join(PHONE2, GALAXY)
+        self.record(PHONE)["name"], self.record(PHONE2)["name"] = "Dad's phone", "Dad's phone, 5 GHz"
+        self.wait(30)
+        self.assertEqual([PHONE, PHONE2], self.entries())         # both have a name of their own
+
+    def test_the_entry_does_not_expire_while_the_phone_is_used(self):
+        """It uses its other address for months, but that one hangs on the entry."""
+        self.live(1.5, (PHONE, IPHONE, self.ALWAYS))
+        for mac in (PHONE2, PHONE):
+            self.on.clear()
+            self.join(mac, IPHONE)
+            self.wait(30)
+        self.assertEqual([PHONE2], self.entries())
+        self.record(PHONE2)["ttl"] = self.now + 5 * DAY
+        self.wait(60)
+        self.assertGreater(self.device(PHONE2)["ttl"], self.now + 40 * DAY)
+
+    def test_what_is_forgotten_when(self):
+        self.live(0.2, (PHONE, IPHONE, self.ALWAYS), (PHONE2, GALAXY, self.ALWAYS), (LAPTOP, {}, self.ALWAYS))
+        days = lambda mac: round((self.device(mac)["ttl"] - self.now) / DAY)
+        self.assertEqual((45, 180, 180), (days(PHONE), days(PHONE2), days(LAPTOP)))
 
 
 class Sensor(Case):

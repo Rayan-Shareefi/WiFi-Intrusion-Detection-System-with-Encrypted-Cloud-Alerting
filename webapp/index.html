@@ -23,6 +23,8 @@
   --bg:#080d1c; --bg2:#0d1428; --card:#111a35; --line:#1d2950; --line2:#2f3f7d;
   --txt:#e8edff; --dim:#8794c4; --accent:#4f7cff; --ok:#34d399; --bad:#f87171; --warn:#fbbf24; --away:#5d6684;
 }
+/* No blur and no see-through layers over anything that scrolls. A browser without graphics acceleration
+   calculates those again for every single picture: a list then moves at 14 pictures a second, not at 60. */
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0;min-height:100%}
@@ -31,7 +33,7 @@ body{background:radial-gradient(1100px 600px at 50% -10%, #17224e 0%, var(--bg) 
   -webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
 .topbar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:12px;
   padding:12px 16px;padding-top:calc(12px + env(safe-area-inset-top));
-  background:rgba(13,20,40,.82);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+  background:#0f162e;border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
 .logo{font-size:22px}
 .brand .t{font-weight:800;font-size:16px;letter-spacing:.3px;line-height:1.1}
@@ -41,7 +43,7 @@ body{background:radial-gradient(1100px 600px at 50% -10%, #17224e 0%, var(--bg) 
 .pill.on{background:rgba(52,211,153,.15);color:var(--ok);border:1px solid rgba(52,211,153,.32)}
 .pill.off{background:rgba(248,113,113,.13);color:var(--bad);border:1px solid rgba(248,113,113,.32)}
 button{font-family:inherit;background:var(--card);color:#c9d4ff;border:1px solid var(--line);border-radius:10px;
-  padding:8px 11px;font-size:14px;cursor:pointer;transition:.15s}
+  padding:8px 11px;font-size:14px;cursor:pointer;transition:border-color .15s,background-color .15s,transform .15s}
 button:hover{border-color:var(--line2)}
 button:active{transform:scale(.96)}
 button:disabled{opacity:.55;cursor:default}
@@ -71,6 +73,8 @@ input:focus,select:focus{border-color:var(--accent);outline:none;box-shadow:0 0 
 .hero-s{color:var(--dim);font-size:12.5px;margin-top:3px;line-height:1.45}
 .note{background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.3);border-radius:12px;padding:12px 14px;
   font-size:13.5px;line-height:1.55;margin-bottom:14px}
+.note .row{margin-top:10px}
+.note .row button{padding:9px 14px}
 .note.err{background:rgba(248,113,113,.08);border-color:rgba(248,113,113,.35)}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:8px}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:15px 10px;text-align:center;color:var(--txt)}
@@ -119,7 +123,7 @@ h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.9px;color:var(--dim
 dialog{border:1px solid var(--line);background:var(--bg2);color:var(--txt);padding:0;width:100%;max-width:760px;
   max-height:88vh;max-height:88dvh;margin:auto auto 0;border-radius:20px 20px 0 0;box-shadow:0 -18px 60px rgba(0,0,0,.55);overflow:hidden}
 dialog[open]{display:flex;flex-direction:column}
-dialog::backdrop{background:rgba(4,7,16,.62);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+dialog::backdrop{background:rgba(4,7,16,.8)}
 .sheet-h{display:flex;align-items:center;gap:8px;padding:13px 12px 13px 18px;border-bottom:1px solid var(--line)}
 .sheet-h h3{flex:1;min-width:0;margin:0;font-size:11.5px;text-transform:uppercase;letter-spacing:.9px;color:var(--dim);line-height:1.35}
 .sheet-h h3.own{font-size:16px;text-transform:none;letter-spacing:0;color:var(--txt);overflow-wrap:anywhere}
@@ -128,7 +132,7 @@ dialog::backdrop{background:rgba(4,7,16,.62);-webkit-backdrop-filter:blur(4px);b
 .x{background:none;border-color:transparent;color:var(--dim)}
 .x:hover{background:var(--card)}
 #sBack{margin-left:-8px}
-.sheet-b{overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+.sheet-b{overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:var(--bg2);
   padding:14px 16px calc(26px + env(safe-area-inset-bottom));font-size:14.5px;line-height:1.55}
 .sheet-b h2{margin:22px 0 10px}
 .sheet-b h2:first-child{margin-top:2px}
@@ -237,6 +241,8 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;letter-s
 const $ = s => document.querySelector(s), KEY = 'wids_token', HOUR = 3600, DAY = 86400, WEAK = -75;
 const ICON = {phone:'📱', tablet:'📱', computer:'💻', tv:'📺', console:'🎮', speaker:'🔊', printer:'🖨️', camera:'📷', gadget:'💡',
   watch:'⌚', router:'🌐', sensor:'🛡️', other:'❔'};
+const WORD = {phone: ['phone'], tablet: ['tablet'], computer: ['computer'], tv: ['TV'], console: ['game console'], speaker: ['speaker'], printer: ['printer'],
+  camera: ['camera'], gadget: ['gadget'], watch: ['watch', 'watches'], router: ['extender']};
 const ALERT = {deauth_flood: '📡', disassoc_flood: '📡', evil_twin: '👯', new_ap: '📶', unknown_device: '❓', join_attempt: '🚪', test_trigger: '🧪'};
 let state = null, skew = 0, busy = false, toastTimer = 0;
 
@@ -374,10 +380,11 @@ function alertCard(a) {
 }
 function deviceCard(d) {
   const here = isHere(d), fresh = here && d.joined && now() - d.joined < 600;
-  const what = d.shown.startsWith(d.title) ? '' : (d.sure === 1 ? 'probably ' : '') + d.title;
+  const what = d.shown.startsWith(d.title) ? '' : (d.sure === 1 ? 'probably ' : '') + d.title, like = d.maybe && byMac(d.maybe.mac);
   return h('button', {class: 'card ' + (here ? 'here' : 'away'), 'data-id': d.mac, onclick: () => show(() => deviceView(d.mac))},
     h('span', {class: 'ico', 'aria-hidden': 'true'}, ICON[d.kind] || ICON.other),
-    h('span', {class: 'body'}, h('b', {dir: 'auto'}, d.shown), h('span', {class: 'meta'}, [what, ipOf(d), here && d.quiet >= 240 && 'asleep'].filter(Boolean).join(' · '))),
+    h('span', {class: 'body'}, h('b', {dir: 'auto'}, d.shown), h('span', {class: 'meta', dir: 'auto'},
+      [like && 'same as ' + like.shown + '?', what, ipOf(d), here && d.quiet >= 240 && 'asleep'].filter(Boolean).join(' · '))),
     fresh ? h('span', {class: 'tag ok'}, 'joined ', time(d.joined))
       : here && !d.name ? h('span', {class: 'tag'}, 'name it')
       : h('span', {class: 'ago'}, !here ? (d.last ? time(d.last) : 'never seen') : d.joined ? since(d.joined) : ''));
@@ -436,11 +443,20 @@ function clearAlerts() {
     async b => { if (await change({do: 'clear', what: 'alerts'}, 'Alerts cleared', b)) back(); }));
 }
 
+// "4 phones, 3 computers, 2 TVs and 1 unknown": a few people quickly have a dozen devices.
+function kinds(devices) {
+  const count = kind => devices.filter(d => (WORD[d.kind] ? d.kind : 'other') === kind).length;
+  const parts = Object.keys(WORD).filter(k => count(k)).sort((a, b) => count(b) - count(a)).map(k => plural(count(k), ...WORD[k]));
+  if (count('other')) parts.push(count('other') + ' unknown');
+  return parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts.at(-1) : parts[0];
+}
+
 function devicesView() {
   const all = state.devices.filter(people), here = all.filter(isHere), away = all.filter(d => !isHere(d)).sort((a, b) => b.last - a.last);
   return {list: true, title: 'Devices (' + all.length + ')', clear: all.length && clearDevices, body: [
     state.learning && h('p', {class: 'hint'}, 'Getting to know your network until ' + when(state.learning) + '. Until then new devices are added here without an email, '
       + 'and after that you get one email with the complete list.'),
+    all.length > 1 && h('p', {class: 'hint'}, 'These are ' + kinds(all) + '.'),
     !all.length && h('div', {class: 'empty'}, 'No devices yet. The sensor reports them about a minute after it starts.'),
     here.length && [h('h2', {}, 'Connected now (' + here.length + ')'), here.map(deviceCard)],
     away.length && [h('h2', {}, (state.online ? 'Not connected (' : 'Unknown while the sensor is offline (') + away.length + ')'), away.map(deviceCard)]]};
@@ -472,7 +488,7 @@ function deviceView(mac) {
   const d = byMac(mac);
   if (!d) return null;
   const user = people(d), here = isHere(d), others = state.devices.filter(x => x.mac !== d.mac && people(x));
-  const twin = d.own && !d.name && user && others.find(x => x.own === d.own);
+  const like = d.maybe && others.find(x => x.mac === d.maybe.mac);
   const name = h('input', {id: 'fName', maxlength: 40, autocomplete: 'off', dir: 'auto', value: d.name, placeholder: d.own || "For example: Dad's phone"});
   const kind = h('select', {id: 'fKind'}, h('option', {value: ''}, 'Let the app decide'),
     Object.entries(state.kinds).map(([k, t]) => h('option', {value: k, selected: d.chosen === k}, t)));
@@ -491,8 +507,11 @@ function deviceView(mac) {
 
   return {title: d.shown, body: [
     h('p', {}, h('b', {}, (d.sure === 1 ? 'Probably: ' : '') + d.title + '. '), d.why[0].toUpperCase() + d.why.slice(1) + '.'),
-    twin && h('p', {}, '"' + d.own + '" is also the name of another entry: ', h('b', {dir: 'auto'}, twin.shown), '. If both are one device (a computer on cable and WiFi, '
-      + 'or a phone that changed its address), choose it below at "Same device as". If they are two devices, give each its own name.'),
+    like && h('div', {class: 'note'}, ...d.maybe.how === 'moved'
+      ? ['This may be ', h('b', {dir: 'auto'}, like.shown), ' with a new address: it looks the same, and it came after that one had left.']
+      : ['"' + d.own + '" is also the name of ', h('b', {dir: 'auto'}, like.shown), '. That can be one computer, once on cable and once on WiFi.'],
+      ' If it is not, give it a name of its own.', h('div', {class: 'row'}, h('button', {onclick: async e => {
+        if (await change({do: 'save', mac: d.mac, same_as: like.mac}, 'Saved. Both are one entry now', e.target)) draw(); }}, 'Yes, the same device'))),
     form,
     user && [h('h4', {}, 'When it was connected'), hours(d),
       !d.name && h('p', {class: 'hint'}, 'Whose is it? A phone that appears when somebody comes home is probably theirs. Many phones also tell their name the next time '
@@ -503,6 +522,8 @@ function deviceView(mac) {
       fact('First', d.first ? when(d.first) : 'never'),
       fact('Last', d.last ? when(d.last) : 'never')),
     h('h4', {}, d.addresses.length > 1 ? 'Its addresses' : 'Address'),
+    d.addresses.some(a => a.auto) && h('p', {class: 'hint'}, 'Phones make up a new address for every WiFi name, and some change it every few weeks. The app recognised this one '
+      + 'and keeps it as one entry. Is one of these addresses another device? Then tap "Not the same".'),
     d.addresses.map(a => h('div', {class: 'addr'},
       h('span', {}, h('code', {}, a.mac), h('small', {}, [a.private ? 'made up by the phone' : a.maker && 'made by ' + a.maker, a.ip].filter(Boolean).join(' · '))),
       a.mac !== d.mac && h('button', {onclick: async e => { if (await change({do: 'save', mac: a.mac, same_as: ''}, 'It is a device of its own again', e.target)) draw(); }}, 'Not the same'),

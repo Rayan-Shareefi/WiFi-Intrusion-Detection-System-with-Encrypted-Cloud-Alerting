@@ -7,6 +7,10 @@ step is free. Building it for the first time? Follow [SETUP.md](SETUP.md) instea
 > make the two zip files (step 1), then upload them (step 2, point 4, and step 3, point 3). The permissions,
 > the settings and the table stay as they are.
 >
+> **Newest change, 30 December 2026:** a phone that changes its address stays one entry
+> ([how that works](ALERTS.md#a-phone-with-a-new-address)), and the lists scroll smoothly on a computer without
+> graphics acceleration. Both zips are new, the sensor is not.
+>
 > **The sensor has a new version too (2.1, December 2026).** It repairs a stuck connection to the cloud within
 > about 15 minutes and remembers why an upload failed. Upload it as in step 4, points 1 to 5 and 7.
 
@@ -20,8 +24,8 @@ What changes:
   it and there is no email.
 - The device list shows who is on the network right now, also on 5 GHz and on a cable, with the best
   available answer to "what is it?" and the reason for that answer.
-- In the app you can name devices, join two addresses of one phone, see at which hours of the last week
-  each device was connected, and clear the alerts or the devices with one button.
+- In the app you can name devices, see at which hours of the last week each one was connected, and clear the
+  alerts or the devices with one button. A phone that changes its address stays one entry.
 - Every email says what happened, whether it is bad, and what to do. All of them are listed in
   [ALERTS.md](ALERTS.md).
 

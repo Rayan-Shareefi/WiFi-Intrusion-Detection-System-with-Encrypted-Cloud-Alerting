@@ -23,7 +23,8 @@
     return bits;
   }
 
-  const records = new Map(HOME.devices.map(d => [d.mac, {...d, first: move(d.first), last: move(d.last), joined: move(d.joined)}]));
+  // One record per address. same: it is joined to this one; auto: the app did that by itself.
+  const records = new Map(HOME.devices.map(d => [d.mac, {...d, auto: !!d.same, first: move(d.first), last: move(d.last), joined: move(d.joined)}]));
   let alerts = HOME.alerts.map(a => ({...a, ts: move(a.ts), first: move(a.first)})), learning = 0;
 
   const root = mac => { while (records.get(mac)?.same) mac = records.get(mac).same; return mac; };
@@ -38,7 +39,8 @@
       return {mac: d.mac, name: d.name, shown: d.name || (d.role || has(title, own) ? '' : own) || title, own, role: d.role, kind, chosen: d.chosen, title, sure, why,
         here: here.length > 0, quiet, joined: Math.max(0, ...here.map(r => r.joined)), first: Math.min(...all.map(r => r.first)),
         hours: [Math.floor(clock() / HOUR), all.reduce((bits, r) => bits | week(r), 0n).toString(16)],
-        last: here.length ? seen() - quiet : Math.max(...all.map(r => r.last)), addresses: all.flatMap(r => r.addresses)};
+        last: here.length ? seen() - quiet : Math.max(...all.map(r => r.last)), maybe: null,
+        addresses: all.flatMap(r => r.addresses.map(a => ({...a, auto: r.auto})))};
     });
     const names = out.map(d => d.shown);
     out.forEach((d, i) => { if (!d.name && names.filter(n => n === names[i]).length > 1) d.shown += ' (' + d.mac.slice(-5) + ')'; });
@@ -62,7 +64,7 @@
     if (act === 'clear' && what === 'devices') {
       const kept = r => r.role || keep && (records.get(root(r.mac)).name || records.get(root(r.mac)).chosen);
       const gone = [...records.values()].filter(r => !kept(r));
-      gone.forEach(r => { if (r.here) Object.assign(r, {name: '', chosen: '', same: ''}); });
+      gone.forEach(r => { if (r.here) Object.assign(r, {name: '', chosen: '', same: '', auto: false}); });
       gone.forEach(r => { if (!r.here) records.delete(r.mac); });
       learning = clock() + DAY;
     }
@@ -72,8 +74,8 @@
     const r = records.get(mac), name = (set.name || '').trim();
     if (name && devices().some(d => d.mac !== root(mac) && d.name.toLowerCase() === name.toLowerCase()))
       throw new Error('Another device is already called "' + name + '". Is it the same one? Then choose it at "Same device as".');
-    if (set.same_as) Object.assign(r, {same: root(set.same_as), name: '', chosen: ''});
-    else if ('same_as' in set) r.same = '';
+    if (set.same_as) Object.assign(r, {same: root(set.same_as), auto: false, name: '', chosen: ''});
+    else if ('same_as' in set) Object.assign(r, {same: '', auto: false});
     else { r.name = name; if ('kind' in set) r.chosen = set.kind; }
   }
 

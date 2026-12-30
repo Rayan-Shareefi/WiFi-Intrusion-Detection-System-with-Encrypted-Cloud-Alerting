@@ -7,6 +7,7 @@ wids_common.py — used by both Lambdas.
 There are no AWS calls in here, so everything can be tested on a PC.
 """
 
+import functools
 import re
 import time
 
@@ -103,12 +104,29 @@ def was_here(history, when):
     return {"h": newest, "bits": f"{bits:x}"}
 
 
-def hours_of(histories):
-    """[newest hour, bits] of a device with several addresses."""
+def _together(histories):
     newest, bits = 0, 0
     for history in histories:
         newest, bits = _add(newest, bits, *_hours(history))
+    return newest, bits
+
+
+def hours_of(histories):
+    """[newest hour, bits] of a device with several addresses."""
+    newest, bits = _together(histories)
     return [newest, f"{bits:x}"]
+
+
+def days_here(group):
+    """On how many different days of its last week was it connected? group: its addresses"""
+    newest, bits = _together(d.get("hours") for d in group)
+    return len({(newest - k) // 24 for k in range(WEEK) if bits >> k & 1})
+
+
+def longest_break(group):
+    """For how many hours was it away, at most, between two visits of its last week?"""
+    bits = _together(d.get("hours") for d in group)[1]
+    return max(map(len, re.findall("0+", f"{bits:b}".strip("0"))), default=0)
 
 
 # ---------------------------------------------------------------------------
@@ -185,7 +203,8 @@ KINDS = {"phone": "Phone", "tablet": "Tablet", "computer": "Laptop or PC", "tv":
 _NAME_RULES = [
     (r"iphone", "phone", "iPhone"),
     (r"ipad", "tablet", "iPad"),
-    (r"apple-?watch|galaxy-?watch|\bwatch", "watch", "Watch"),
+    (r"galaxy-?watch|\bsm-[rl]\d", "watch", "Samsung watch"),
+    (r"apple-?watch|\bwatch", "watch", "Watch"),
     (r"macbook|\bimac|mac-?mini|mac-?studio|mac-?pro\b|\bmb[pa]\b", "computer", "Mac"),
     (r"apple-?tv", "tv", "Apple TV"),
     (r"homepod", "speaker", "HomePod"),
@@ -256,11 +275,16 @@ def _answer(sure, kind, title, why):
     return {"sure": sure, "kind": kind, "title": title, "why": why}
 
 
+# Not names: addresses, long numbers, "(2)" (nothing else is left of a name in Arabic letters, the sensor reads
+# only Latin ones), and "SpZc-0A1B2C" (PlayStations and TVs say that; it belongs to an app, not to the device).
+_NO_NAME = re.compile(r".*@.*|[0-9a-f-]{16,}|[\W\d_]*|spzc-[0-9a-f]{6}", re.I)
+
+
 def own_name(d):
     """The name the device uses for itself, if it says one."""
     for key in ("mn", "dn", "wn"):
         name = clean(d.get(key, ""), 32)
-        if name and "@" not in name and not mac_of(name) and not re.fullmatch(r"[0-9a-fA-F-]{16,}", name):
+        if not mac_of(name) and not _NO_NAME.fullmatch(name):
             return name
     return ""
 
@@ -353,12 +377,17 @@ def identify(d):
     return _answer(0, "other", "Not identified yet", "it says nothing about itself")
 
 
-_COMMON_NAMES = re.compile(r"^(iphone|ipad|android([-_ ].*)?|galaxy|phone|samsung|localhost|unknown|user|null|none|tablet|mobile|my[-_ ]?phone|"
-                           r"huawei|xiaomi|redmi|oppo|vivo|realme|honor|mac|macbook|laptop|pc|tv|esp.{0,8}|\W*|.{1,3})$", re.I)
+# Names that many devices have: what it is, or only its brand and model ("iPhone", "Watch", "Galaxy-S23-Ultra", "SM-R900").
+_MODEL = r"([a-z]{0,2}\d+[a-z]{0,4}|(note|ultra|plus|pro|max|lite|fe|fold|flip|z|tab|watch|classic|edge|mini|neo|se|xl|reno|nova|magic|find|mate|gt|air)\d*)"
+_COMMON_NAMES = re.compile(
+    r"^(iphone|ipad|ipod|watch|apple[-_ ]?(watch|tv)|homepod|mac|macbook([-_ ](pro|air))?|phone|my[-_ ]?phone|tablet|mobile|laptop|pc|tv|"
+    r"localhost|unknown|user|null|none|esp.{0,8}|android([-_ ].*)?|(cph|rmx)\d+|\W*|.{1,3}|"
+    r"(samsung|galaxy|sm|pixel|redmi|poco|xiaomi|mi|oneplus|oppo|vivo|realme|honor|huawei|moto|motorola|nokia|infinix|tecno|nothing)"
+    r"([-_ ]+" + _MODEL + r")*)$", re.I)
 
 
 def telling_name(d):
-    """A name that belongs to one device only ("Dads-Galaxy-S23"), or ''."""
+    """A name that belongs to one device only ("Dads-Galaxy-S23", "DESKTOP-7QK2B1C"), or ''."""
     name = own_name(d)
     if re.match(r"^android-[0-9a-f]{12,16}$", name, re.I):      # older Androids: a number of their own
         return name
@@ -370,14 +399,94 @@ def is_kept(d):
     return bool(d.get("name") or d.get("kind"))
 
 
-def find_root(mac, devices):
-    """Follow "same device as" links to the one the user named."""
-    for _ in range(6):
-        target = mac_of((devices.get(mac) or {}).get("same_as", ""))
-        if not target or target == mac or target not in devices:
+# ---------------------------------------------------------------------------
+#  One phone, several addresses
+#
+#  A phone does not tell its real address. It makes one up for every WiFi name, so the
+#  5 GHz name of a router is already the second one, and an iPhone can change it every two
+#  weeks. A new address is therefore not always a new device.
+# ---------------------------------------------------------------------------
+BACK_WITHIN = 7 * 86400       # a phone can have been away this long before it comes back with another address
+
+
+def links(mac, devices):
+    """This address, the one it is joined to ("same device as"), and so on, up to the entry the app shows."""
+    found = [mac]
+    while len(found) < 8:
+        target = mac_of((devices.get(found[-1]) or {}).get("same_as", ""))
+        if target not in devices or target in found:
             break
-        mac = target
-    return mac
+        found.append(target)
+    return found
+
+
+def find_root(mac, devices):
+    """The entry an address belongs to."""
+    return links(mac, devices)[-1]
+
+
+def groups_of(devices):
+    """{address: [records]}: one entry per real device, with all its addresses."""
+    groups = {}
+    for mac, d in devices.items():
+        groups.setdefault(find_root(mac, devices), []).append(d)
+    return groups
+
+
+def looks(d):
+    """What a phone says about itself under every address, or None: a real address never changes, and some say too little."""
+    if d.get("role") or not is_private(d.get("mac", "")):
+        return None
+    name = telling_name(d).lower()
+    if name:
+        return "name", name
+    return ("like", *(clean(d.get(key, ""), 64) for key in ("dn", "dv", "do"))) if d.get("do") else None
+
+
+def seen_together(one, two):
+    """Two addresses that were here at the same time belong to two devices. The same mark is set when the user says so."""
+    return one["mac"] in (two.get("apart") or ()) or two["mac"] in (one.get("apart") or ())
+
+
+class Phone:
+    """A device that can be recognised under another address, with all the addresses it had so far."""
+
+    def __init__(self, group, here):
+        self.group, self.looks = group, {looks(d) for d in group} - {None}
+        self.here, self.kept = any(d["mac"] in here for d in group), any(map(is_kept, group))
+        self.first, self.last = min(as_int(d.get("first")) for d in group), max(as_int(d.get("last")) for d in group)
+
+    @functools.cached_property
+    def lives_here(self):
+        """Here on three days of a week, or it has a name. A visitor comes less often."""
+        return self.kept or days_here(self.group) >= 3
+
+    @functools.cached_property
+    def usual(self):
+        """So many seconds it can be away and still come back as always: twice its longest break, at least a day."""
+        return max(86400, 7200 * longest_break(self.group))
+
+
+def phones_of(devices, here):
+    """{address: Phone}, one per entry"""
+    phones = {root: Phone(group, here) for root, group in groups_of(devices).items()}
+    return {root: p for root, p in phones.items() if p.looks}
+
+
+def could_be(root, phones, as_usual=False):
+    """The devices this one may be, back with a new address, the most likely one first: they look the same, left before it came,
+    and were not seen since.
+
+    as_usual: only those that would have been back about now anyway. A phone that is here every day comes back after hours, not
+    after four days. Then visitors count too, but only when nobody who lives here fits."""
+    me, found = phones.get(root), []
+    for other, p in phones.items() if me else ():
+        gap = me.first - p.last
+        if (-60 <= gap <= BACK_WITHIN and not p.here and p is not me and me.looks & p.looks and not (as_usual and gap > p.usual)
+                and not any(seen_together(x, y) for x in me.group for y in p.group)):
+            found.append((not p.lives_here, gap, other))
+    found.sort()
+    return [other for visitor, _, other in found if not visitor] or [other for _, _, other in found if as_usual]
 
 
 def display_name(d, devices=None):
@@ -531,7 +640,11 @@ def explain(kind, f):
             a = identify(d)
             private = private or is_private(d.get("mac", ""))
             what.append(f"  {display_name(d)}\n    What it is : {a['title']}{'' if a['sure'] == 2 else ' (probably)' if a['sure'] else ''}\n"
-                        f"    How I know : {a['why']}\n    Address    : {d.get('mac', '')}" + (f"\n    IP         : {d.get('ip')}" if d.get("ip") else ""))
+                        f"    How I know : {a['why']}\n    Address    : {d.get('mac', '')}" + (f"\n    IP         : {d.get('ip')}" if d.get("ip") else "")
+                        + (f"\n    Perhaps    : {clean(d['maybe'], 60)}, back with a new address" if d.get("maybe") else ""))
+            if d.get("was"):
+                what.append(f"At first it was taken for {clean(d['was'], 60)}, because it looks the same and appeared just when that one fell silent. "
+                            "Now both are connected at the same time, so they are two devices.")
         bad = "Not by itself. It knows your WiFi password, so it is usually a visitor, a new purchase, or a phone that changed its address."
         do = ["You know it? Open the app, tap it and give it a name. You will not be asked about it again.",
               "Nobody at home knows it? Change the WiFi password on your router. Then only devices that get the new one from you can connect. "
@@ -542,9 +655,8 @@ def explain(kind, f):
             do.append(f'"{own_name(twin)}" is also the name of another device on your list{known}. Is it the same computer, once on cable and once on WiFi? '
                       'Then tap the new entry and choose "Same device as".')
         if private:
-            do.append("Is it one of your own phones, back under a new address? Tap it and choose \"Same device as\". To stop that for good, switch off "
-                      "the changing address for your home WiFi on the phone. iPhone: Settings, Wi-Fi, (i), Private Wi-Fi Address, Fixed. "
-                      "Android: Settings, Wi-Fi, your network, Privacy, Use device MAC (Samsung: MAC address type, Phone MAC).")
+            do.append("Is it one of your own phones, back with a new address? Phones change it by themselves. Tap it and choose \"Same device as\", "
+                      "and both stay one entry." + (" If you do nothing, the app usually joins them by itself after a few days." if any(d.get("maybe") for d in found) else ""))
     elif kind == "join_attempt":
         level = "fine"
         what.append(f"The address {mac} asked your router to let it in. The old sensor program could not see whether the router said yes.")

@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from fake_aws import ROOT, Aws
-from wids_common import TITLES
+from wids_common import KINDS, TITLES
 
 ROUTER, NEIGHBOUR, SENSOR = "60:3D:29:01:02:03", "82:AA:BB:CC:DD:EE", "24:0A:C4:01:02:03"
 LAPTOP, CABLE, CONSOLE, PHONE, PHONE2 = "38:7A:0E:01:02:03", "30:9C:23:0A:0B:0C", "04:F7:78:01:02:03", "2A:01:02:03:04:05", "BE:01:02:03:04:06"
@@ -226,6 +226,18 @@ class Shown(Case):
         for name in TITLES.values():
             self.assertNotIn("'" + name + "'", page)
 
+    def test_the_page_has_a_word_for_every_type(self):
+        page = (ROOT / "webapp" / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(set(KINDS) - {"other"}, set(re.findall(r"(\w+): \[", page.split("const WORD = {")[1].split("};")[0])))
+
+    def test_the_lists_scroll_smoothly_without_a_graphics_card(self):
+        """Blur, and layers one can see through, are calculated again for every picture: 14 pictures a second instead of 60."""
+        style = (ROOT / "webapp" / "index.html").read_text(encoding="utf-8").split("<style>")[1].split("</style>")[0]
+        self.assertNotRegex(style, r"blur\(|backdrop-filter|transition:\s*(all|\.)")
+        for scrolls_or_stays in (".sheet-b", ".topbar", "dialog"):
+            rule = re.search(r"(?m)^" + re.escape(scrolls_or_stays) + r"\{([^}]*)\}", style).group(1)
+            self.assertRegex(rule, r"background:(var\(--bg2\)|#[0-9a-f]{6})")
+
     def test_when_a_phone_with_two_addresses_was_here(self):
         self.now = self.now // HOUR * HOUR + 600
         self.report(self.host(PHONE, "192.168.1.21"))
@@ -303,7 +315,38 @@ class Changes(Case):
         self.assertIn("already the same", self.change(400, do="save", mac=PHONE, same_as=PHONE2)["error"])
         v = self.change(do="save", mac=PHONE2, same_as="")
         self.assertEqual((1, 1), (len(self.device(PHONE, v)["addresses"]), len(self.device(PHONE2, v)["addresses"])))
-        self.assertEqual("no", self.aws.table.one("DEV", int(PHONE2.replace(":", ""), 16))["linked"])
+        record = lambda mac: self.aws.table.one("DEV", int(mac.replace(":", ""), 16))
+        self.assertEqual(([PHONE2], [PHONE], None), (record(PHONE)["apart"], record(PHONE2)["apart"], record(PHONE2).get("linked")))
+
+    def test_it_asks_whether_a_phone_is_back_with_a_new_address(self):
+        self.aws.table.items.clear()
+        for _ in range(40):                                       # one iPhone lives here for some days, and leaves
+            self.now += 2 * HOUR
+            self.report(self.host(PHONE, "192.168.1.21", dn="iPhone", do="1,121,3"))
+        self.now += 8 * HOUR
+        self.report()
+        self.now += 300
+        self.report(self.host(PHONE2, "192.168.1.22", dn="iPhone", do="1,121,3", j=9))
+        v = self.view()
+        self.assertEqual((None, {"mac": PHONE, "how": "moved"}), (self.device(PHONE, v)["maybe"], self.device(PHONE2, v)["maybe"]))
+        self.assertIn("Perhaps    : iPhone (04:05), back with a new address", v["alerts"][0]["what"][1])
+        for name, question in (("Visitor", None), ("", {"mac": PHONE, "how": "moved"})):      # a name of its own is an answer too
+            self.assertEqual(question, self.device(PHONE2, self.change(do="save", mac=PHONE2, name=name))["maybe"])
+        v = self.change(do="save", mac=PHONE2, same_as=PHONE)
+        self.assertEqual((None, None), (self.device(PHONE2, v), self.device(PHONE, v)["maybe"]))
+        self.assertIsNone(self.device(PHONE2, self.change(do="save", mac=PHONE2, same_as=""))["maybe"])
+
+    def test_which_address_the_app_joined_by_itself(self):
+        self.now += DAY
+        self.report(self.host(PHONE, "192.168.1.21", dn="Dads-Galaxy-S23"))
+        self.now += 300
+        self.report(self.host(PHONE2, "192.168.1.22", dn="Dads-Galaxy-S23", j=9))
+        self.assertEqual({PHONE: True, PHONE2: False}, {a["mac"]: a["auto"] for a in self.device(PHONE2)["addresses"]})
+        self.assertIsNotNone(self.device(PHONE, self.change(do="save", mac=PHONE, same_as="")))
+        self.report(self.host(PHONE2, "192.168.1.22", dn="Dads-Galaxy-S23", j=9))
+        self.assertIsNotNone(self.device(PHONE))                  # the app does not join them again
+        v = self.change(do="save", mac=PHONE, same_as=PHONE2)
+        self.assertEqual({False}, {a["auto"] for a in self.device(PHONE2, v)["addresses"]})        # now the user said it
 
     def test_the_router_cannot_be_a_phone(self):
         self.assertIn("router", self.change(400, do="save", mac=ROUTER, same_as=PHONE)["error"])
@@ -313,9 +356,12 @@ class Changes(Case):
         self.report(self.host(LAPTOP, "192.168.1.6", wn="GAMING"), self.host(CABLE, "192.168.1.17", wn="GAMING"))
         self.assertEqual([("GAMING", "GAMING (02:03)"), ("GAMING", "GAMING (0B:0C)")],
                          sorted((d["own"], d["shown"]) for d in self.view()["devices"] if d["own"]))
+        self.assertEqual([{"mac": CABLE, "how": "name"}, {"mac": LAPTOP, "how": "name"}], [self.device(m)["maybe"] for m in (LAPTOP, CABLE)])
         v = self.change(do="save", mac=CABLE, same_as=LAPTOP)         # one computer on cable and WiFi: the user says so
         self.assertEqual(["GAMING"], [d["shown"] for d in v["devices"] if d["own"]])
         self.assertEqual({LAPTOP, CABLE}, {x["mac"] for x in self.device(LAPTOP, v)["addresses"]})
+        v = self.change(do="save", mac=CABLE, same_as="")             # it was a mistake, so the app does not ask again
+        self.assertEqual([None, None], [self.device(m, v)["maybe"] for m in (LAPTOP, CABLE)])
 
     def test_forgotten_devices_are_new_again(self):
         self.change(do="save", mac=PHONE2, same_as=PHONE)

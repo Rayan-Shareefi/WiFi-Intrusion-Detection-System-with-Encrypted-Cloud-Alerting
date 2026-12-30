@@ -2,6 +2,7 @@
 test_common.py — what is this device, and is every alert explained?
 """
 
+import itertools
 import re
 import unittest
 
@@ -24,7 +25,7 @@ class WhatIsIt(unittest.TestCase):
         for name, kind, title in (
                 ("iPhone", "phone", "iPhone"), ("Rayans-iPhone", "phone", "iPhone"), ("iPad", "tablet", "iPad"), ("Galaxy-S23", "phone", "Samsung"),
                 ("S23-Ultra-von-Ali", "phone", "Samsung"), ("SM-S918B", "phone", "Samsung"), ("Galaxy-Tab-S8", "tablet", "Samsung"), ("SM-X700", "tablet", "Samsung"),
-                ("Galaxy-Watch5", "watch", ""), ("Pixel-8", "phone", "Pixel"), ("Redmi-Note-12", "phone", "Xiaomi"), ("POCO-X5", "phone", "Xiaomi"),
+                ("Galaxy-Watch5", "watch", "Samsung"), ("SM-R900", "watch", "Samsung"), ("SM-L310", "watch", "Samsung"), ("Watch", "watch", "Watch"), ("Pixel-8", "phone", "Pixel"), ("Redmi-Note-12", "phone", "Xiaomi"), ("POCO-X5", "phone", "Xiaomi"),
                 ("HUAWEI_P30_lite-1a2b3c", "phone", "Huawei"), ("HUAWEI-MateBook-D", "computer", ""), ("HONOR-90", "phone", ""), ("OPPO-Reno8", "phone", ""),
                 ("android-1234567890abcdef", "phone", "Android"), ("DESKTOP-4F5G6H", "computer", "Windows"), ("LAPTOP-ABC", "computer", ""),
                 ("Alis-MacBook-Air", "computer", "Mac"), ("Alis-MBP", "computer", "Mac"), ("PS5-123ABC", "console", "PlayStation"), ("XboxOne", "console", "Xbox"),
@@ -93,10 +94,70 @@ class Names(unittest.TestCase):
         w.display_name(devices[PRIVATE], devices)
 
     def test_names_that_say_nothing(self):
-        for name in ("iPhone", "iPad", "Android", "Galaxy", "localhost", "unknown", "PC", "TV", "--", "ESP_12AB"):
-            self.assertEqual("", w.telling_name({"dn": name}), name)
-        for name in ("Dads-Galaxy-S23", "android-1234567890abcdef", "SARA-LAPTOP"):
+        for name in ("iPhone", "iPad", "Android", "Galaxy", "localhost", "unknown", "PC", "TV", "--", "ESP_12AB", "Watch", "Apple Watch", "MacBook-Pro",
+                     "Galaxy-S23-Ultra", "SM-R900", "SM-A576B", "Pixel-8-Pro", "Redmi-Note-12", "POCO-X6-Pro-5G", "OnePlus-12", "CPH2451", "HUAWEI_P30_lite"):
+            self.assertEqual("", w.telling_name({"dn": name}), name)          # thousands of phones say the same
+        for name in ("Dads-Galaxy-S23", "android-1234567890abcdef", "SARA-LAPTOP", "Moms-A57", "iPhone-von-Max", "Sarahs-Pixel-8", "DESKTOP-7QK2B1C"):
             self.assertEqual(name, w.telling_name({"dn": name}))
+
+    def test_what_is_no_name_at_all(self):
+        """The rest of an Arabic name, addresses, and what apps on a PlayStation or a TV call themselves."""
+        for name in ("(2)", "SpZc-0A1B2C", "---", "42", "a1b2c3d4e5f60718", "me@home", PRIVATE):
+            self.assertEqual("", w.own_name({"dn": name}), name)
+            self.assertEqual("TV-Kitchen", w.own_name({"mn": name, "wn": "TV-Kitchen"}))        # then the next one counts
+        for name in ("Q8", "Living Room (2)", "\u063a\u0631\u0641\u0629"):
+            self.assertEqual(name, w.own_name({"dn": name}))
+        self.assertEqual("PlayStation (02:03)", w.display_name({"mac": "04:F7:78:01:02:03", "maker": "Sony PlayStation", "mn": "SpZc-0A1B2C"}))
+        self.assertEqual("Apple TV (02:03)", w.display_name({"mac": "3C:59:1E:01:02:03", "mn": "(2)", "mm": "AppleTV14,1", "mt": "airplay"}))
+
+
+class SameDevice(unittest.TestCase):
+    def test_how_often_it_was_here(self):
+        history = {}
+        for hour in (*range(17, 24), *range(41, 48), *range(65, 72)):         # three evenings
+            history = w.was_here(history, (24 * 9000 + hour) * 3600)
+        phone = {"mac": PRIVATE, "hours": history}
+        self.assertEqual((3, 17), (w.days_here([phone]), w.longest_break([phone])))
+        self.assertEqual((True, 2 * 17 * 3600), (w.Phone([phone], {}).lives_here, w.Phone([phone], {}).usual))
+        for visitor in ({"mac": PRIVATE}, {"mac": PRIVATE, "hours": w.was_here({}, 1_800_000_000)}):
+            self.assertEqual((len(visitor) - 1, 0), (w.days_here([visitor]), w.longest_break([visitor])))
+            self.assertEqual((False, 86400), (w.Phone([visitor], {}).lives_here, w.Phone([visitor], {}).usual))
+            self.assertTrue(w.Phone([visitor, {"mac": INTEL, "name": "Aunt"}], {}).lives_here)
+
+    def test_the_way_to_the_entry(self):
+        devices = {"A": {"mac": "A"}, PRIVATE: {"mac": PRIVATE, "same_as": INTEL}, INTEL: {"mac": INTEL, "same_as": NOBODY}, NOBODY: {"mac": NOBODY, "same_as": "11:11:11:11:11:11"}}
+        self.assertEqual([PRIVATE, INTEL, NOBODY], w.links(PRIVATE, devices))     # the last one hangs on an entry that was deleted
+        self.assertEqual({"A": 1, NOBODY: 3}, {root: len(group) for root, group in w.groups_of(devices).items()})
+
+    def test_who_looks_like_whom(self):
+        iphone = {"mac": PRIVATE, "dn": "iPhone", "do": "1,121,3"}
+        self.assertEqual(w.looks(iphone), w.looks(dict(iphone, mac="BE:01:02:03:04:06", ip="192.168.1.7")))
+        self.assertNotEqual(w.looks(iphone), w.looks(dict(iphone, do="1,3,6")))
+        for nobody in (dict(iphone, mac=INTEL), dict(iphone, role="router"), {"mac": PRIVATE, "dn": "iPhone"}, {"mac": PRIVATE}):
+            self.assertIsNone(w.looks(nobody))
+
+
+    def test_who_it_could_be(self):
+        """An iPhone came just now. Which one is it? One that left before, looks the same, and lives here."""
+        t, number = 1_800_000_000, itertools.count(1)
+
+        def phone(left, days=5, **more):                          # left: so many hours ago
+            history, last = {}, t - left * 3600
+            for n in reversed(range(days)):
+                history = w.was_here(history, last - n * 86400)
+            return dict({"mac": "BE:00:00:00:00:%02X" % next(number), "dn": "iPhone", "do": "1,121,3", "first": last - days * 86400, "last": last, "hours": history}, **more)
+
+        near, far, visitor, trip = phone(2), phone(9), phone(1, days=1), phone(100)
+        old, here, android, computer, apart = phone(8 * 24), phone(3), phone(3, do="1,3,6"), phone(3, mac=INTEL), phone(3, apart=[PRIVATE])
+        for others, usual, hint in (
+                ([near], [near], [near]), ([far, near], [near, far], [near, far]),
+                ([visitor, near], [near], [near]), ([visitor], [visitor], []),                       # visitors count only when nobody else fits
+                ([trip], [], [trip]), ([old], [], []), ([here, android, computer, apart], [], [])):
+            devices = {d["mac"]: d for d in [*others, dict(phone(0), mac=PRIVATE, first=t)]}
+            phones = w.phones_of(devices, {here["mac"], PRIVATE})
+            for expected, as_usual in ((usual, True), (hint, False)):
+                self.assertEqual([d["mac"] for d in expected], w.could_be(PRIVATE, phones, as_usual), (as_usual, others))
+        self.assertEqual([], w.could_be("nobody", {}))
 
 
 class Hours(unittest.TestCase):

@@ -36,8 +36,9 @@ from pathlib import Path
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from wids_common import (ALERTS_CLEARED, DEVICES_CLEARED, KINDS, MAKERS, REAL_FLOOD, RESTARTS, TITLES, as_int, clean, display_name, explain,
-                         find_root, hours_of, identify, is_kept, is_private, mac_number, mac_of, own_name, sent_by_router, trouble)
+from wids_common import (ALERTS_CLEARED, DEVICES_CLEARED, KINDS, MAKERS, REAL_FLOOD, RESTARTS, TITLES, as_int, clean, could_be, display_name, explain,
+                         find_root, groups_of, hours_of, identify, is_kept, is_private, mac_number, mac_of, own_name, phones_of, seen_together,
+                         sent_by_router, telling_name, trouble)
 
 ddb = boto3.resource("dynamodb")
 TABLE_NAME = os.environ.get("TABLE_NAME", "WidsAlerts")
@@ -81,17 +82,31 @@ def _online(state, now):
     return bool(seen) and now - seen < (ONLINE_FOR if as_int(state.get("v")) >= 2 else ONLINE_FOR_OLD)
 
 
+def _maybe(d, phones, names):
+    """Another entry that may be the same device. The user can say so with one tap."""
+    if d.get("role") or d.get("linked") == "no" or is_kept(d):
+        return None
+    known = could_be(d["mac"], phones)
+    if known:                                     # a phone, back with a new address
+        return {"mac": known[0], "how": "moved"}
+    for root, other in names.get(telling_name(d).lower(), ()):         # a computer on cable and WiFi
+        if root != d["mac"] and not seen_together(d, other):
+            return {"mac": root, "how": "name"}
+    return None
+
+
 def _devices(records, presence, now):
     """One entry per real device: linked addresses are shown as one."""
     here = {h["mac"]: h for h in presence.get("hosts") or []}
     told = as_int(presence.get("updated"))
-    groups = {}
-    for mac in records:
-        groups.setdefault(find_root(mac, records), []).append(mac)
-    out = []
-    for root, macs in groups.items():
+    groups, phones, names, out = groups_of(records), phones_of(records, here), {}, []
+    for root, group in groups.items():
+        for r in group:
+            if telling_name(r) and not r.get("role"):
+                names.setdefault(telling_name(r).lower(), []).append((root, r))
+    for root, group in groups.items():
         d = records[root]
-        members = sorted((records[m] for m in macs), key=lambda r: (r["mac"] in here, as_int(r.get("last"))), reverse=True)
+        members = sorted(group, key=lambda r: (r["mac"] in here, as_int(r.get("last"))), reverse=True)
         best = max([d] + members, key=lambda r: identify(r)["sure"])
         what = identify({**best, "role": d.get("role") or best.get("role", ""), "kind": d.get("kind", "")})
         present = [m["mac"] for m in members if m["mac"] in here]
@@ -105,8 +120,9 @@ def _devices(records, presence, now):
             "here": bool(present), "quiet": heard, "joined": joined, "hours": hours_of(r.get("hours") for r in members),
             "first": min((as_int(r["first"]) for r in members if r.get("first")), default=0),
             "last": told - heard if present else max(as_int(r.get("last")) for r in members),
+            "maybe": _maybe(d, phones, names),
             "addresses": [{"mac": r["mac"], "ip": clean(here.get(r["mac"], r).get("ip", ""), 15), "here": r["mac"] in here, "private": is_private(r["mac"]),
-                           "maker": clean(r.get("maker", ""), 40)} for r in members],
+                           "maker": clean(r.get("maker", ""), 40), "auto": r["mac"] != root and r.get("linked") in ("auto", "later")} for r in members],
         })
     names = [d["shown"] for d in out]
     for d in out:
@@ -131,7 +147,7 @@ def _alerts(items, state, records, mine, cleared):
             kind = "join_attempt"
         facts = dict(i)
         if kind == "unknown_device":
-            facts["devices"] = [records.get(mac) or {"mac": mac, "name": i.get("who", "")}]
+            facts["devices"] = [{**(records.get(mac) or {"mac": mac, "name": i.get("who", "")}), "was": i.get("was", ""), "maybe": i.get("maybe", "")}]
         text = explain(kind, facts)
         same = (kind, mac, text["level"])         # the level too: a router that restarts must not cover an attack
         group = open_groups.get(same)
@@ -240,13 +256,17 @@ def _save(mac, body):
             values.update(same_as=root, linked="user")
             remove += [f for f in ("name", "kind") if f not in remove]
             values = {k: v for k, v in values.items() if k not in ("name", "kind")}
-        else:
-            values["linked"] = "no"               # and it is never linked automatically again
-            remove.append("same_as")
+        else:                                     # "Not the same": two devices for sure, so they are never joined by themselves again
+            root = find_root(mac, records)
+            if root != mac:
+                apart = lambda one, two: [*(records[one].get("apart") or []), two][-20:]
+                _update(root, {"apart": apart(root, mac)}, [])
+                values["apart"] = apart(mac, root)
+            remove += ["same_as", "linked"]
     if not values and not remove:
         raise Wrong("Nothing to save.")
     if values.keys() & {"name", "kind"}:
-        remove.append("ttl")                      # a device you named is never forgotten
+        remove += ["ttl", "tell"]                 # a device you named is never forgotten, and an email about it is no news any more
     _update(mac, values, remove)
 
 
@@ -273,7 +293,7 @@ def _clear(what, keep):
         if d.get("role") or keep and is_kept(records[find_root(mac, records)]):
             continue
         if mac in here:                           # connected right now: it stays, without anything the user ever set
-            old = [f for f in ("name", "kind", "same_as", "linked", "tell") if f in d]
+            old = [f for f in ("name", "kind", "same_as", "linked", "apart", "tell") if f in d]
             if old:
                 _update(mac, {}, old)
         else:

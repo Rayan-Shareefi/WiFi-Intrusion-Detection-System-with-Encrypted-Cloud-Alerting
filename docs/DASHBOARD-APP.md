@@ -62,7 +62,7 @@ days if you enable DynamoDB TTL on the `ttl` attribute.
 |---|---|
 | **Top** | Is the sensor online, how many alerts are there, and when did it last report? |
 | **Alerts** | Tap it for all alerts, the newest first. Tap one: what happened, is it bad, what to do ([all alerts](ALERTS.md)). The same thing within a day is one entry with a count. Red: look at it now. Yellow: look when you have time. Blue: most likely harmless. |
-| **Devices** | `5/9` means that 5 of the 9 devices on your list are connected. Tap it for the list: connected devices are green, the others are gray and further down. |
+| **Devices** | `5/9` means that 5 of the 9 devices on your list are connected. Tap it for the list: connected devices are green, the others are gray and further down. The first line counts what they are ("4 phones, 3 computers, 2 TVs"), because a few people quickly have a dozen devices. "same as ...?" on a card: this may be a phone you already have, back with a new address. |
 | **Router and sensor** | They are not in the list of devices. Tap the sensor for its WiFi signal, its memory and the reason for each restart. Its card turns yellow when the signal is too weak. |
 
 **Tap a device**
@@ -72,7 +72,8 @@ days if you enable DynamoDB TTL on the `ttl` attribute.
 | **What it is** | The best answer the system has, always with the reason. |
 | **Name** | "My PC", "Dad's phone". The name stays, also when the device gets another IP address. |
 | **Type** | If the app guessed wrong, choose the right one. Your answer wins. |
-| **Same device as** | Joins two entries that are one device: a phone with a new private address, or a computer on cable and WiFi. For phones that tell their name the app does it by itself. For computers you decide, because two computers can have the same name. |
+| **Same device as** | Joins two entries that are one device: a phone with a new address, or a computer on cable and WiFi. For most phones the app does it by itself ([how it decides](ALERTS.md#a-phone-with-a-new-address)). When it is not sure, it asks, and "Yes, the same device" is enough. For computers you decide, because two computers can have the same name. |
+| **Its addresses** | All addresses this device has used. "Not the same" separates one again. |
 | **When it was connected** | The last 7 days with one square per hour. No square: the sensor was off at that hour. |
 | **Remove from the list** | Forgets a device that is not connected. If it connects again it counts as new. |
 

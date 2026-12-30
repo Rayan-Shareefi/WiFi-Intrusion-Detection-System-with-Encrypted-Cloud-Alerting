@@ -14,7 +14,7 @@ An alert has the same name in the email and in the app.
 | **Deauthentication flood**<br>(or Disassociation flood) | Many "you are disconnected" messages in the name of your own router. When most likely the router itself sent them, only the app shows it and there is no email. | WiFi works normally? Nothing urgent. Keeps dropping? See [below](#deauthentication-flood). |
 | **Evil-twin access point** | Another access point uses your WiFi name. It was seen in two searches in a row, and it is not one of yours. | A new extender or router of your own: tap "This is mine" in the app. Otherwise do not connect to a network with your name that has no password. |
 | **New access point** | The sensor is connected through a router or extender it never used before, and that one accepts your WiFi password. | New router or extender? Fine. Otherwise change the WiFi password. |
-| **New device joined** | A device that is not on your list is connected. The email says what it most likely is, and why. | You know it: give it a name in the app. It is a device you already have, under a second address: choose "Same device as". Nobody knows it: see [below](#somebody-should-not-be-on-your-wifi). |
+| **New device joined** | A device that is not on your list is connected. The email says what it most likely is, and why. | You know it: give it a name in the app. It is a device you already have, under a new address: choose "Same device as" ([why that happens](#a-phone-with-a-new-address)). Nobody knows it: see [below](#somebody-should-not-be-on-your-wifi). |
 | **Test alert** | You typed `t` in the serial monitor. | Nothing. |
 | **Unknown address asked to join** | Only with the first sensor program, which could not see whether the router said yes. | Look at "Devices" in the app: only the green ones are connected. Then [update the sensor](UPDATE.md). |
 
@@ -73,11 +73,39 @@ you can connect.
 
 The sensor needs the new password too: write it into `secrets.h` and upload the sketch again.
 
+## A phone with a new address
+
+A phone does not tell its real WiFi address. It makes one up for every WiFi name, so on a router with one
+name for 2.4 GHz and one for 5 GHz the same phone has two. Some phones also change it every few weeks, and a
+reset or "forget this network" can give them a new one too. To the router it then looks like a device that was
+never there before.
+
+The system keeps such a phone as one entry. How fast that works depends on what it can see:
+
+| What the phone does | What happens |
+|---|---|
+| It tells a name of its own ("Dads-S23") | It is recognised at once, without an email. |
+| It only says what it is ("iPhone"), and the new address appears within three minutes after the old one fell silent | The same. The email waits for up to 20 minutes, until it is clear that the old address stays silent. |
+| It only says what it is, and comes home with a new address | Nobody saw the change, so it could also be a visitor. You get the email, with "Perhaps: Dad's phone, back with a new address". In the app, one tap on "Yes, the same device" joins the two. Without the tap the app usually does it after three days, or after a week if the phone was away for longer than it usually is. |
+
+It is a conclusion, not a proof. Two iPhones of the same kind look exactly alike, so the app can take one for
+the other. As soon as both are connected at the same time it knows that they are two, separates them, and sends
+the email about the new one if there was none. It does not guess whose name belongs to a new address when more
+than one phone could be meant, and it cannot recognise a phone when the sensor missed what it said while it
+joined. You can always correct it: tap the device, then "Not the same" or "Same device as".
+
+Computers, TVs and consoles normally use their real address, and that one does not change. Two real addresses
+are never joined without you, because anybody can give a computer any name.
+
+How well does it work? `python tools/simulate_home.py` lets a made-up family live for 20 days: six phones that use
+15 addresses, and some visitors. At the end the app has six entries for the six phones. Before this was added it
+had 13.
+
 ## Things that do not cause an email
 
 - A few "disconnect" messages of your own router, and all those of other networks.
 - Many of them that are about as strong as your router's own signal. The app lists them.
-- A phone that comes back with a new private address but with the same name of its own ("Dads-S23").
+- A phone that the system recognises under its [new address](#a-phone-with-a-new-address).
 - A device that is already on your list, whenever it comes and goes.
 - New devices on the first day, and in the 24 hours after you cleared the device list. They are in the
   email with the complete list.

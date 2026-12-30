@@ -29,9 +29,10 @@ ROUTER, SENSOR, TWIN = "A0:F3:C1:00:00:01", "24:0A:C4:00:00:02", "82:AA:BB:00:00
 SAM, IPHONE, PIXEL, REDMI = "2A:10:00:00:00:04", "56:10:00:00:00:05", "3E:10:00:00:00:06", "92:10:00:00:00:07"
 LAPTOP, TV, SPEAKER, LAMP = "7C:B2:7D:00:00:08", "A8:16:B2:00:00:09", "F4:F5:D8:00:00:0A", "A4:CF:12:00:00:0B"
 CONSOLE, PRINTER = "04:F7:78:00:00:0C", "3C:D9:2B:00:00:0D"
+IPHONE_NOW = "4A:10:00:00:00:0E"      # the same iPhone, today on the other WiFi name of the router
 NAMES = {SAM: "Sam's phone", LAPTOP: "My laptop", TV: "Living room TV", SPEAKER: "Kitchen speaker", LAMP: "Hall light"}
 # For the week view: out of the house from-until on working days, or only switched on from this hour.
-WEEK = {SAM: {"away": [8, 16]}, IPHONE: {"away": [7, 14]}, LAPTOP: {"evening": 9}, TV: {"evening": 17}, CONSOLE: {"evening": 19}}
+WEEK = {SAM: {"away": [8, 16]}, IPHONE: {"away": [7, 14]}, IPHONE_NOW: {"away": [7, 14]}, LAPTOP: {"evening": 9}, TV: {"evening": 17}, CONSOLE: {"evening": 19}}
 
 
 def device(mac, last, since=None, **facts):
@@ -42,7 +43,8 @@ def device(mac, last, since=None, **facts):
 # (from, until, device): how long before the end it was connected
 HOME = [
     (9 * DAY, 0, device(SAM, 21, 3 * HOUR + 10 * MINUTE, dn="Galaxy-S23", dv="android-dhcp-14")),
-    (9 * DAY, 0, device(IPHONE, 22, 5 * HOUR + 25 * MINUTE, dn="iPhone", do="1,121,3,6,15,108,114,119,252")),
+    (9 * DAY, 5 * HOUR + 26 * MINUTE, device(IPHONE, 22, dn="iPhone", do="1,121,3,6,15,108,114,119,252")),
+    (5 * HOUR + 25 * MINUTE - 10, 0, device(IPHONE_NOW, 29, 5 * HOUR + 25 * MINUTE, dn="iPhone", do="1,121,3,6,15,108,114,119,252")),
     (9 * DAY, 0, device(LAPTOP, 23, 2 * HOUR + 40 * MINUTE, wn="LAPTOP-7QK2")),
     (9 * DAY, 0, device(TV, 24, 50 * MINUTE, us="Linux/4.4 UPnP/1.0 webOS TV", ut="renderer")),
     (9 * DAY, 0, device(SPEAKER, 25, mm="Google Home Mini", mt="googlecast")),
@@ -88,6 +90,8 @@ def sample_home():
         ask = lambda: json.loads(page.lambda_handler(
             {"requestContext": {"http": {"method": "GET"}}, "queryStringParameters": {"data": "1"}, "headers": {"x-wids-token": "demo"}}, None)["body"])
         view = ask()
+        same = {d["mac"]: d.pop("same_as") for d in aws.table.of("DEV") if "same_as" in d}
+        view["devices"] = [dict(d, same=same.get(d["mac"], "")) for d in ask()["devices"]]     # one per address; demo_cloud.js joins them again
         aws.table.items = {k: v for k, v in aws.table.items.items() if k[0] != "DEV"}
         for alert, without in zip(view["alerts"], ask()["alerts"]):               # its text when the device was deleted
             if alert["event"] == "unknown_device":

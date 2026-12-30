@@ -277,9 +277,10 @@ the app ([DASHBOARD-APP.md](DASHBOARD-APP.md)).
   always shows the reason next to the answer.
 - **Is it new?** The cloud keeps the list, not the sensor. The first 24 hours are for getting to know the
   network. After that, a device that was never there before causes one email.
-- **Phones that change their address:** a phone that comes back under another private address, but with
-  the same name of its own, is linked to the phone you know. One that says no name appears as a new
-  device; in the app you choose "Same device as" once.
+- **Phones that change their address:** a phone makes up another address for every WiFi name, and some
+  change it every few weeks. The cloud recognises it by its own name, or by its looks and by the moment
+  when one address falls silent and the other one appears, and keeps one entry
+  ([how it decides](ALERTS.md#a-phone-with-a-new-address)).
 - **Computers** are never linked by their name, because two computers can have the same one. A computer
   on cable *and* WiFi has two addresses, so it appears twice until you join the two in the app.
 

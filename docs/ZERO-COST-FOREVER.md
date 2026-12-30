@@ -48,7 +48,8 @@ name **`ttl`**. The Lambda already stamps each alert with a 90-day `ttl`, so old
 storage stays tiny for years, at no cost. (LASTSEEN / DEVICELIST have no `ttl`, so they persist.)
 
 The device list lives in the same table: a device you gave a name stays forever, one without a name is
-forgotten when it has not been seen for half a year.
+forgotten when it has not been seen for half a year. A made-up phone address that never told a name is
+forgotten after 45 days.
 
 ### 5. Point the firmware at it
 In `secrets.h`:

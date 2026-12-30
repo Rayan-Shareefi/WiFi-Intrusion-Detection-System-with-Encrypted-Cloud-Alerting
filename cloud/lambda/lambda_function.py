@@ -12,9 +12,9 @@ This function keeps the records, and it alone decides what is worth an email:
 
   - a device is "new" when it was never on the network before. The first day is for
     getting to know the network: one summary at the end, no email per device;
-  - a phone that comes back under another private address, but with the same name,
-    is linked to the phone you know. Nothing else is linked by its name: two
-    computers can have the same one;
+  - a phone that comes back under another made-up address is joined to the phone you
+    know, so it stays one entry (see "One phone, several addresses" below). Computers
+    are never joined by themselves: two can have the same name;
   - the same thing is mailed once per 24 hours, however often it happens;
   - messages of other WiFi networks are not alerts at all;
   - a flood of "you are disconnected" that is about as strong as the router's own signal
@@ -27,8 +27,10 @@ It never stops anybody from connecting. Only the router decides who gets in.
 Table `WidsAlerts` (partition key `device`, sort key `ts`, a Number):
   <sensor>/<time>     one alert (90 days)
   DEV/<address>       one device, and at which hours of the last week it was connected;
-                      its name, type and links belong to the user and are only
-                      written by the dashboard
+                      its name and type belong to the user and are only written by the
+                      dashboard. same_as: it is the same device as this one; linked: who
+                      said so ("user", "auto" or "later"). apart: addresses that are other
+                      devices for sure: they were here at the same time, or you said so
   PRESENCE/0          who is connected now
   LASTSEEN/0          when the sensor was last heard, and how it is doing
   MAILED/<hash>       what was mailed, so it is not mailed again
@@ -48,6 +50,7 @@ Keep this function OUT of a VPC: that would need a paid NAT gateway.
 import base64
 import hashlib
 import hmac
+import itertools
 import json
 import os
 import time
@@ -57,8 +60,9 @@ import urllib.request
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from wids_common import (DEVICES_CLEARED, MAKERS, REAL_FLOOD, as_int, clean, clock, display_name, find_root, is_kept, is_private, mac_number, mac_of,
-                         mail, same_box, sent_by_router, short_maker, telling_name, was_here)
+from wids_common import (BACK_WITHIN, DEVICES_CLEARED, MAKERS, REAL_FLOOD, as_int, clean, clock, could_be, display_name, find_root, groups_of, is_kept,
+                         is_private, links, looks, mac_number, mac_of, mail, phones_of, same_box, seen_together, sent_by_router, short_maker,
+                         telling_name, was_here)
 
 sns = boto3.client("sns")
 cw = boto3.client("cloudwatch")
@@ -79,7 +83,10 @@ SILENT_FOR = 30 * 60          # not heard for this long = it was offline
 SILENT_FOR_OLD = 65 * 60      # the first program only reported every 30 minutes
 MAIL_AGAIN = DAY              # the same thing is mailed once per day
 KEEP_ALERTS = 90 * DAY
-KEEP_UNNAMED = 180 * DAY      # a device without a name is forgotten after half a year
+KEEP_UNNAMED = 180 * DAY      # a device without a name is forgotten after half a year,
+KEEP_NAMELESS = 45 * DAY      # and a made-up address that only said "iPhone" earlier: it most likely never comes back
+AT_ONCE = 180                 # a phone that changes its address is back within three minutes
+SETTLED = 3 * DAY             # nobody saw the change? Then the new address must stay this long, and the old one stay away
 
 FLOODS = ("deauth_flood", "disassoc_flood")
 ALERTS = FLOODS + ("evil_twin", "unknown_device", "test_trigger")
@@ -329,28 +336,118 @@ def _look_up_maker(mac):
         return None
 
 
-def _same_name(new, devices):
-    """All other devices that call themselves the same."""
-    name = telling_name(new).lower()
-    return [d for m, d in devices.items() if name and m != new["mac"] and not d.get("role") and telling_name(d).lower() == name]
+# ---------------------------------------------------------------------------
+#  One phone, several addresses
+#
+#  Only made-up addresses are joined, and only when the phone looks the same under both:
+#    auto    at once and without an email. It has a name of its own ("Dads-Galaxy-S23"), or one
+#            address fell silent and the other one appeared within three minutes.
+#    later   nobody saw the change: it left, and came back with another address. That looks like a
+#            visitor, so there is an email. It is joined when the new address stayed for three
+#            days (a week if it was away for longer than it usually is) and the old one never came
+#            back. If you gave the old one a name, no other device may fit as well.
+#  It can be wrong. As soon as both answer at the same time they are two devices: the link is
+#  undone, and if there was no email about the second one, it is sent then.
+#  A real address does not change, so there the same name proves nothing: anybody can choose a name.
+# ---------------------------------------------------------------------------
+def _tell_apart(devices, hosts, before, passed, learning):
+    """Remember who is here at the same time. One phone cannot answer under two addresses.
 
-
-def _known_as(new, devices, present):
-    """The phone we already know this one as, or ''.
-
-    It has a new made-up address, and the old one is gone. A real address does not change, so there
-    the same name proves nothing: two computers can have one name, and anybody can choose a name.
+    Both must have joined more than ten minutes ago and have answered since the last report, twice in a
+    row: this mark stays, and right after a change some routers still answer for the old address.
     """
-    mac = new["mac"]
-    found = [d for d in _same_name(new, devices) if is_private(mac) and is_private(d["mac"]) and d["mac"] not in present and find_root(d["mac"], devices) != mac]
-    return find_root(max(found, key=lambda d: as_int(d.get("last")))["mac"], devices) if found else ""
+    awake = lambda h, since: as_int(h.get("s")) < min(since, 300) and as_int(h.get("j"), DAY) > 600
+    sure, news = [m for m in hosts if m in before and awake(hosts[m], passed) and awake(before[m], 300) and looks(devices[m])], {}
+    came = lambda m: as_int(devices[m].get("first"))
+    for a, b in itertools.combinations(sure, 2):
+        one, two, way = devices[a], devices[b], set(links(a, devices)) ^ set(links(b, devices))
+        if looks(one) != looks(two) or seen_together(one, two):
+            continue
+        for d, other in ((one, b), (two, a)):
+            d["apart"] = [*(d.get("apart") or []), other][-20:]
+            news.setdefault(d["mac"], {})["apart"] = d["apart"]
+        joined = [m for m in way if devices[m].get("linked") in ("auto", "later")]
+        if joined and find_root(a, devices) == find_root(b, devices):           # they were taken for one: undo that
+            wrong = max(joined, key=came)
+            old, new = sorted((wrong, devices[wrong].pop("same_as")), key=came)
+            if devices[wrong].pop("linked") == "auto" and not learning and not is_kept(devices[new]):       # there was no email about the new one yet
+                news.setdefault(new, {})["tell"] = devices[new]["tell"] = old
+            _change("DEV", mac_number(wrong), {}, remove=("same_as", "linked"))
+    for mac, change in news.items():
+        _change("DEV", mac_number(mac), change)
+
+
+def _link(old, new, how, devices):
+    """Make one device of two, if nothing speaks against it. The entry with a name stays. Without names it is the new one: that address is
+    in use, so a name you give it later is right."""
+    old, new, groups = find_root(old, devices), find_root(new, devices), groups_of(devices)
+    stays, joins = (old, new) if is_kept(devices[old]) else (new, old)
+    if (old == new or is_kept(devices[joins]) or "no" in (devices[old].get("linked"), devices[new].get("linked"))       # "no": version 2.0 wrote that
+            or any(seen_together(x, y) for x in groups[old] for y in groups[new])):
+        return False
+    known = not (devices[old].get("tell") and devices[new].get("tell"))         # one of them is no news: no email
+    _change("DEV", mac_number(joins), {"same_as": stays, "linked": how}, remove=("tell",))
+    devices[joins].update(same_as=stays, linked=how)
+    devices[joins].pop("tell", None)
+    if known and devices[stays].pop("tell", None):
+        _change("DEV", mac_number(stays), {}, remove=("tell",))
+    print("One phone:", joins, "is", stays, how)
+    return True
+
+
+def _join(devices, here, now):
+    """Join the addresses of one phone. Returns the new ones where that takes a few more minutes to see."""
+    faces, waiting = {}, set()
+    for mac, d in devices.items():
+        faces.setdefault(looks(d), []).append(mac)
+    faces.pop(None, None)
+    for (sort, *_), macs in faces.items():
+        macs = sorted(macs, key=lambda m: (m in here, as_int(devices[m].get("last"))), reverse=True)[:40]
+        root, pairs = {m: find_root(m, devices) for m in macs}, []
+        for new, old in itertools.product([m for m in macs if m in here], macs):
+            if root[new] == root[old] or seen_together(devices[new], devices[old]):
+                continue
+            h, o = here[new], here.get(old)
+            if o and as_int(o.get("s")) + 10 < as_int(h.get("j"), DAY):
+                continue                                                        # the old one answered after the new one came
+            left = now - as_int(o.get("s")) if o else as_int(devices[old].get("last"))
+            came = [as_int(h.get("came"))] + ([now - as_int(h["j"])] if "j" in h else [])
+            if sort == "like" and not any(-30 <= t - left <= AT_ONCE for t in came if t):
+                continue
+            if o and (sort == "like" or as_int(o.get("s")) < 200):              # silent, but perhaps it only sleeps
+                waiting.add(new)
+            else:
+                pairs.append((left, old, new))
+        for left, old, new in sorted(pairs, reverse=True):
+            one_to_one = len({root[o] for _, o, n in pairs if n == new}) == len({root[n] for _, o, n in pairs if o == old}) == 1
+            if sort == "name" or one_to_one and new not in waiting:
+                _link(old, new, "auto", devices)
+    _join_later(devices, here, now)
+    return waiting
+
+
+def _join_later(devices, here, now):
+    """Phones that came back with a new address when nobody was looking: first those that were away as long as always, then after a trip."""
+    for wait, as_usual in (SETTLED, True), (BACK_WITHIN, False):
+        phones, found = phones_of(devices, here), {}
+        young = sorted((m for m, p in phones.items() if not p.kept and now - p.first < 30 * DAY), key=lambda m: phones[m].first)[-40:]
+        for mac in young:
+            p, known = phones[mac], could_be(mac, phones, as_usual)
+            stays = known and p.lives_here and (p.here or now - p.last <= p.usual)
+            if stays or known and now - p.first < SETTLED:                      # a visitor who left again does not count
+                found[mac] = stays and now - p.first >= wait, known
+        for mac, (ready, known) in found.items():                               # the one that came first chooses first
+            # A name must not end up at the wrong phone. Without names it does not matter which of two is which.
+            sure = not any(phones[m].kept for m in known) or len(known) == 1 and sum(known[0] in other for _, other in found.values()) == 1
+            if ready and sure and _link(known[0], mac, "later", devices):
+                return                                                          # one at a time: the next report looks again
 
 
 def _devices(event, state, now):
     hosts = _hosts(event)
     devices = {d["mac"]: d for d in _all("DEV") if d.get("mac")}
     presence, meta = _get("PRESENCE"), _get("META")
-    before = {h["mac"]: h for h in presence.get("hosts") or []}
+    before, told = {h["mac"]: h for h in presence.get("hosts") or []}, as_int(presence.get("updated"))
     complete = as_int(event.get("sweeps")) > 0
 
     if not meta:
@@ -369,9 +466,12 @@ def _devices(event, state, now):
     if state["self"]["mac"]:
         hosts[state["self"]["mac"]] = {"mac": state["self"]["mac"], "ip": state["self"]["ip"], "s": 0}
 
-    present = hosts if complete else {**before, **hosts}
     for mac, h in sorted(hosts.items(), key=lambda x: x[0] in devices):         # new ones first
         d = devices.get(mac)
+        if mac in before:                                                       # when did it come? 0 = nobody knows
+            h["came"] = as_int(before[mac].get("came"))
+        else:
+            h["came"] = now - h["j"] if "j" in h and told and now - h["j"] > told - 60 else 0
         role = "sensor" if mac == state["self"]["mac"] else "router" if h["ip"] and h["ip"] == state["gw"] else ""
         seen = now - h["s"]
         change = {k: h[k] for k in ("ip", *FACTS) if h.get(k) and h[k] != (d or {}).get(k)}
@@ -387,51 +487,61 @@ def _devices(event, state, now):
                 maker = _look_up_maker(mac)
             if maker is not None:
                 change["maker"] = maker
-        root = ""
-        if not role and not (d or {}).get("linked") and not is_kept(d or {}) and (d is None or change.keys() & {"dn", "wn", "mn"}):
-            root = _known_as({**(d or {}), **h}, devices, present)
-            if root:
-                change.update(same_as=root, linked="auto")
         if d is None:
             if listed_before is None:
                 listed_before = set(_get("DEVICELIST").get("devices") or [])
-            change.update(mac=mac, first=seen, last=seen, ttl=now + KEEP_UNNAMED)
-            if not root and not learning and not role and mac not in listed_before:
+            change.update(mac=mac, first=seen, last=seen)
+            if not learning and not role and mac not in listed_before:
                 change["tell"] = 1                                              # mail about it, see below
         elif change or mac not in before or now - as_int(d.get("last")) >= 1800:
             change["last"] = seen
             if not d.get("first"):                                              # named in the app before it was ever seen
                 change["first"] = seen
-            if not is_kept(d):
-                change["ttl"] = now + KEEP_UNNAMED
+        if change and not is_kept(d or {}):
+            nameless = is_private(mac) and not telling_name({**(d or {}), **change}) and not is_kept(devices.get(find_root(mac, devices), {}))
+            change["ttl"] = now + (KEEP_NAMELESS if nameless else KEEP_UNNAMED)
         if change:
             change["hours"] = was_here((d or {}).get("hours"), seen)
             _change("DEV", mac_number(mac), change)
             devices[mac] = {**(d or {}), **change}
+            for m in links(mac, devices)[1:]:                                   # and do not forget the entry it belongs to
+                if as_int(devices[m].get("ttl"), DAY + as_int(change.get("ttl"))) < as_int(change.get("ttl")) - DAY:
+                    _change("DEV", mac_number(m), {"ttl": change["ttl"]})
+                    devices[m]["ttl"] = change["ttl"]
 
     if complete:
         for mac, h in before.items():                                           # who left? remember until when they were here
             if mac not in hosts and mac in devices:
-                last = as_int(presence.get("updated")) - as_int(h.get("s"))
-                _change("DEV", mac_number(mac), {"last": last, "hours": was_here(devices[mac].get("hours"), last)})
+                last = told - as_int(h.get("s"))
+                gone = {"last": last, "hours": was_here(devices[mac].get("hours"), last)}
+                _change("DEV", mac_number(mac), gone)
+                devices[mac].update(gone)
         here = hosts
+        _tell_apart(devices, hosts, before, now - told, learning)
     else:                                                                       # just restarted: the list is still filling up
-        age = now - as_int(presence.get("updated"))
-        old = {m: dict(h, s=as_int(h.get("s")) + age) for m, h in before.items()} if age < SILENT_FOR else {}
+        age = now - told
+        old = {m: {**h, **{k: as_int(h[k]) + age for k in ("s", "j") if k in h}} for m, h in before.items()} if age < SILENT_FOR else {}
         here = {**old, **hosts}
-    _put({"device": "PRESENCE", "ts": 0, "updated": now, "hosts": [{k: h[k] for k in ("mac", "ip", "s", "j") if k in h} for h in here.values()]})
+    waiting = _join({m: d for m, d in devices.items() if m in here or d.get("last")}, here, now)
+    _put({"device": "PRESENCE", "ts": 0, "updated": now, "hosts": [{k: h[k] for k in ("mac", "ip", "s", "j", "came") if k in h} for h in here.values()]})
 
-    _tell(state, meta, devices, learning, now)
+    _tell(state, meta, devices, here, waiting, learning, now)
 
 
-def _tell(state, meta, devices, learning, now):
+def _tell(state, meta, devices, here, waiting, learning, now):
     """The emails about devices and access points."""
-    fresh = [dict(d, twin=next((display_name(o, devices) for o in _same_name(d, devices)), "")) for d in devices.values() if d.get("tell")]
+    fresh, phones = [], phones_of(devices, here) if any(d.get("tell") for d in devices.values()) else {}
+    for mac, d in devices.items():
+        if d.get("tell") and mac not in waiting:
+            name = lambda m: display_name(devices[m], devices) if m in devices else ""
+            same = [m for m, o in devices.items() if m != mac and telling_name(d) and telling_name(o).lower() == telling_name(d).lower() and not o.get("role")]
+            fresh.append(dict(d, was=name(mac_of(d["tell"])), maybe=name(next(iter(could_be(mac, phones)), "")), twin=name(next(iter(same), ""))))
     if fresh:                                     # several at once: still one email
         sent = _mail("unknown_device", {"devices": fresh}, now, ",".join(sorted(d["mac"] for d in fresh)))
         if sent != "failed":                      # failed: the mark stays, so the next report tries again
             for d in fresh:
-                _save_alert("unknown_device", as_int(d.get("first")) or now, {"mac": d["mac"], "who": display_name(d), "mail": sent})
+                _save_alert("unknown_device", now if d["was"] else as_int(d.get("first")) or now,
+                            {"mac": d["mac"], "who": display_name(d), "mail": sent, "was": d["was"], "maybe": d["maybe"]})
                 _change("DEV", mac_number(d["mac"]), {}, remove=("tell",))
 
     known = set(meta.get("aps") or [])

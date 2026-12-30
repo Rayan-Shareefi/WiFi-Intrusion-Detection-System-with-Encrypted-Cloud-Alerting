@@ -19,6 +19,7 @@ SENT = {name for path in re.findall(r'\b(?:d|o|c|doc)((?:\["\w+"\])+)', SENSOR) 
 SENT |= set(re.findall(r'putText\([^;]*?, "(\w+)"', SENSOR))
 MESSAGES = HANDLER.split("def _handle_http")[0]        # after that it is about HTTP, not about the message
 OLD_SENSOR_ONLY = {"ts", "bssid", "devices"}
+OWN_NOTES = {"came"}                                   # the cloud adds this to the list of connected devices by itself
 
 
 class Contract(unittest.TestCase):
@@ -35,7 +36,7 @@ class Contract(unittest.TestCase):
             expected |= set(re.findall(r'"(\w+)"', group))
         expected |= set(re.findall(r'"(\w\w)": \d+', HANDLER.split("FACTS = ")[1].split("}")[0]))
         self.assertGreater(len(expected), 30)
-        self.assertEqual(expected - SENT - OLD_SENSOR_ONLY, set())
+        self.assertEqual(expected - SENT - OLD_SENSOR_ONLY - OWN_NOTES, set())
 
     def test_every_message_and_every_restart_reason_is_known(self):
         for kind in ("heartbeat", "device_online", "deauth_flood", "evil_twin", "test_trigger"):

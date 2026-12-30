@@ -83,8 +83,10 @@ python -m unittest discover -s tests
 - A router that restarts sends the same "disconnect" messages as an attacker. When they arrive about as
   strong as the router's own signal, the dashboard lists them but there is no email. An attacker with about
   the same signal strength causes no email either, so the sensor belongs close to the router.
-- Phones change their Wi-Fi address (MAC randomization). A phone that also tells its name is recognised
-  again; one that does not can show up as a new device. In the dashboard the two can be joined.
+- Phones make up their Wi-Fi address (MAC randomization): a different one for every network name, and some
+  change it every few weeks. The system recognises such a phone and keeps it as one device: at once when the
+  phone tells its name or changes the address while it is at home, otherwise after three to seven days or
+  with one tap in the dashboard. Two phones that look exactly the same can still be mixed up.
 - "What is it?" is an answer with a reason, not a certainty. A device that says nothing about itself
   stays "not identified" until you name it.
 - It never blocks anybody. It tells you who is there, and the router decides who gets in. If somebody should
